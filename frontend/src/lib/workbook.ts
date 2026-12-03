@@ -1,10 +1,10 @@
 import writeXlsxFile, { type Cell, type Row, type Sheet } from 'write-excel-file/universal'
-import type { ProfileChangeItem } from '../src/api/client'
-import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, seasons, symptoms, syncopeDetails } from '../src/lib/forms'
-import { RESTQ_SCALES } from '../src/lib/scoring'
-import { changeValue, profileChangeLabels, type EntryDetail, type SportSnapshot } from './src/history'
-import { labelsFor, questionsForRecord } from './src/recordFields'
-import { blockLabels, restqNumbers, timingLabels } from './src/restq'
+import type { ProfileChangeItem } from '../api/client'
+import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, seasons, symptoms, syncopeDetails } from './forms'
+import { RESTQ_SCALES } from './scoring'
+import { changeValue, profileChangeLabels, type EntryDetail, type SportSnapshot } from './history'
+import { labelsFor, questionsForRecord } from './recordFields'
+import { blockLabels, restqNumbers, timingLabels } from './restq'
 
 interface ExportProfile {
   user_code: string

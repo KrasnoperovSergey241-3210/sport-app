@@ -8,7 +8,8 @@
     "build": "vite build --config frontend/vite.config.mts",
     "preview": "vite preview --config frontend/vite.config.mts",
     "typecheck": "vue-tsc --noEmit -p frontend/tsconfig.json",
-    "test": "tsx --test frontend/tests/*.test.ts"
+    "test": "tsx --test frontend/tests/*.test.ts",
+    "test:e2e": "node frontend/tests/acceptance.mjs"
   },
   "repository": {
     "type": "git",
@@ -25,12 +26,15 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@vitejs/plugin-vue": "^6.0.2",
+    "playwright-core": "1.57.0",
+    "read-excel-file": "9.3.20",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vite": "^7.3.7",
     "vue-tsc": "^3.3.14"
   },
   "dependencies": {
-    "vue": "^3.5.46"
+    "vue": "^3.5.46",
+    "write-excel-file": "4.1.1"
   }
 }

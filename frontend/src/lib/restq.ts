@@ -1,6 +1,6 @@
-import type { RestqAnswers } from '../../src/lib/forms'
-import { scoreRestq } from '../../src/lib/scoring'
-import content from '../restq-content.json'
+import type { RestqAnswers } from './forms'
+import { scoreRestq } from './scoring'
+import content from '../data/restq-content.json'
 
 export const restqItemCount = 77
 export const restqPageSize = 7

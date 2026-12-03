@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { onScopeDispose, ref } from 'vue'
-import type { SportApiClient } from '../../src/api/client'
-import { messageFor } from '../../src/lib/session'
-import type { ExportData } from '../workbook'
-import { windowStart, periods } from './history'
-import { dateKey } from '../../src/lib/forms'
+import type { SportApiClient } from './api/client'
+import { messageFor } from './lib/session'
+import type { ExportData } from './lib/workbook'
+import { windowStart, periods } from './lib/history'
+import { dateKey } from './lib/forms'
 
 const props = defineProps<{ api: SportApiClient }>()
 const months = ref(0)
@@ -33,7 +33,7 @@ async function download() {
     const includeName = include.value
     // The API filters by server dates. Apply the range to local dates when creating the file.
     const [data, { makeWorkbook }] = await Promise.all([
-      props.api.getExportData({ include_name: includeName }), import('../workbook'),
+      props.api.getExportData({ include_name: includeName }), import('./lib/workbook'),
     ])
     const { fileName, blob } = makeWorkbook(data as unknown as ExportData, includeName, range)
     const file = new File([await blob], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
@@ -58,14 +58,14 @@ async function share() {
 </script>
 
 <template>
-  <section class="art-page" aria-labelledby="art-export-title">
-    <h1 id="art-export-title">Выгрузка в Excel</h1>
+  <section class="sport-page" aria-labelledby="sport-export-title">
+    <h1 id="sport-export-title">Выгрузка в Excel</h1>
     <form class="surface form-panel form-stack" @submit.prevent="download" @change="prepared = undefined; canShare = false; status = ''">
       <label>Период<select v-model.number="months" aria-label="Период" :disabled="busy"><option v-for="period in periods" :key="period.months" :value="period.months">{{ period.title }}</option><option :value="-1">Задать даты</option></select></label>
       <div v-if="months < 0" class="field-grid"><label>С даты<input v-model="from" type="date" :disabled="busy" /></label><label>По дату<input v-model="to" type="date" :disabled="busy" /></label></div>
-      <p class="inline-note" id="art-export-warning">Файл содержит персональные данные и сведения о здоровье. Перед сохранением или отправкой убедитесь, что к нему получат доступ только выбранные вами получатели.</p>
-      <label class="check-label"><input v-model="include" type="checkbox" :disabled="busy" aria-describedby="art-export-warning" />Включить ФИО в файл</label>
-      <div class="art-options"><button type="submit" class="button primary" :disabled="busy" aria-describedby="art-export-warning">{{ busy ? 'Готовим файл…' : 'Скачать Excel' }}</button><button v-if="canShare" type="button" class="button secondary" @click="share">Поделиться файлом</button></div>
+      <p class="inline-note" id="sport-export-warning">Файл содержит персональные данные и сведения о здоровье. Перед сохранением или отправкой убедитесь, что к нему получат доступ только выбранные вами получатели.</p>
+      <label class="check-label"><input v-model="include" type="checkbox" :disabled="busy" aria-describedby="sport-export-warning" />Включить ФИО в файл</label>
+      <div class="sport-options"><button type="submit" class="button primary" :disabled="busy" aria-describedby="sport-export-warning">{{ busy ? 'Готовим файл…' : 'Скачать Excel' }}</button><button v-if="canShare" type="button" class="button secondary" @click="share">Поделиться файлом</button></div>
       <p v-if="status" role="status">{{ status }}</p>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
     </form>

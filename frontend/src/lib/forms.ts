@@ -1,5 +1,6 @@
 import type { ProfilePayload } from '../api/client'
 import { ageOnDate, answerKey, type SettingsConfig } from './scoring'
+import { restqComplete, restqRequired } from './restq'
 
 export type Season = NonNullable<ProfilePayload['season_period']>
 export const seasons: Record<Season, string> = {
@@ -160,7 +161,7 @@ export function validateStep(step: number, a: Answers): string {
 }
 
 export function needsRestq(answers: Answers, settings: SettingsConfig): boolean {
-  return answers.tolerance !== undefined && answers.tolerance <= settings.thresholds.tolerance_flag_max && !answers.restq
+  return restqRequired(answers.tolerance, settings.thresholds.tolerance_flag_max) && !restqComplete(answers.restq)
 }
 
 export function submissionAnswers(a: Answers): Record<string, unknown> {

@@ -6,6 +6,7 @@ import type { ProfilePayload } from './api/client'
 import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, initialAnswers, needsRestq, questions, seasons, steps, symptoms, syncopeDetails, validateStep, type Answers, type RestqAnswers } from './lib/forms'
 import { answerKey, evaluateAssessment } from './lib/scoring'
 import type { Draft, PublicSettings } from './lib/session'
+import { restqRequired } from './lib/restq'
 
 const props = defineProps<{ profile: ProfilePayload; draft: Draft | null; settings: PublicSettings; status: string; busy: boolean; failure: string }>()
 const emit = defineEmits<{ save: [answers: Answers, step: number]; complete: [answers: Answers]; close: [] }>()
@@ -16,6 +17,7 @@ const heading = ref<HTMLElement>()
 let edited = false
 let applyingDraft = false
 const section = computed(() => steps[step.value - 1])
+const showRestq = computed(() => restqRequired(answers.value.tolerance, props.settings.thresholds.tolerance_flag_max))
 const blocked = computed(() => needsRestq(answers.value, props.settings))
 const urgent = computed(() => evaluateAssessment(answers.value, props.settings).urgent)
 const hints: Record<string, string> = {
@@ -53,6 +55,11 @@ function goBack() {
 function goNext() {
   error.value = validateStep(step.value, answers.value)
   if (error.value) return
+  if (blocked.value && (step.value === 2 || step.value === steps.length)) {
+    error.value = 'Ответьте на все утверждения RESTQ-Sport, чтобы продолжить.'
+    if (step.value !== 2) show(2)
+    return
+  }
   if (step.value < steps.length) { void show(step.value + 1); return }
   const invalid = steps.findIndex((_, index) => validateStep(index + 1, answers.value))
   if (invalid !== -1) {
@@ -131,15 +138,13 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
                   <label>Устройство <span class="optional">необязательно</span><input v-model.trim="answers.hrv.device" maxlength="100" /></label>
                   <label>Дата измерения <span class="optional">необязательно</span><input v-model="answers.hrv.date" type="date" :max="dateKey()" /></label>
                 </div>
-                <slot v-if="blocked" name="restq" :current="answers.restq" :save="setRestq">
-                  <p class="inline-note">При такой оценке переносимости для завершения самооценки требуется RESTQ-Sport. Сейчас можно посмотреть предварительный результат.</p>
-                </slot>
               </template>
               <label v-if="step >= 2 && step <= 6">Комментарий <span class="optional">необязательно</span><textarea v-model="answers[`comment_${step}`]" rows="3" maxlength="2000" placeholder="Добавьте детали, если хотите" /></label>
+              <slot v-if="step === 2 && showRestq" name="restq" :current="answers.restq" :save="setRestq" />
             </div>
           </Transition>
           <p v-if="error || failure" class="error" role="alert">{{ error || failure }}</p>
-          <div class="wizard-actions"><button type="button" class="button secondary" :disabled="busy" @click="goBack">Назад</button><button class="button primary" :disabled="busy">{{ busy ? 'Сохраняем…' : step < steps.length ? 'Далее' : blocked ? 'Предварительный результат' : 'Завершить самооценку' }}</button></div>
+          <div class="wizard-actions"><button type="button" class="button secondary" :disabled="busy" @click="goBack">Назад</button><button class="button primary" :disabled="busy">{{ busy ? 'Сохраняем…' : step < steps.length ? 'Далее' : 'Завершить самооценку' }}</button></div>
         </form>
         <div class="draft-status"><span aria-live="polite">{{ status || `Срок хранения черновика — ${settings.drafts.ttl_hours} ч.` }}</span><button class="text-button" :disabled="busy" @click="save(); emit('close')">Сохранить и выйти</button></div>
       </section>

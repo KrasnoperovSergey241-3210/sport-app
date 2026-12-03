@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { ProfileChangeItem, SportApiClient } from '../../src/api/client'
-import { dateKey, formatDate, seasons } from '../../src/lib/forms'
-import { RESTQ_SCALES } from '../../src/lib/scoring'
-import { messageFor } from '../../src/lib/session'
-import { changeValue, chartDay, hrvSeries, periods, profileChangeLabels, seasonBands, statusLabel, windowStart, type Entry, type EntryDetail, type Series } from './history'
+import type { ProfileChangeItem, SportApiClient } from './api/client'
+import { dateKey, formatDate, seasons } from './lib/forms'
+import { RESTQ_SCALES } from './lib/scoring'
+import { messageFor } from './lib/session'
+import { changeValue, chartDay, hrvSeries, periods, profileChangeLabels, seasonBands, statusLabel, windowStart, type Entry, type EntryDetail, type Series } from './lib/history'
 import HistoryChart from './HistoryChart.vue'
 import RecordDetail from './RecordDetail.vue'
 
@@ -95,13 +95,13 @@ async function close() {
     <h1 ref="heading" tabindex="-1">Просмотр записи</h1>
     <RecordDetail :detail="detail" @back="close" />
   </div>
-  <section v-show="!detail" class="art-page" aria-labelledby="art-history-title">
-    <header class="art-page-heading"><h1 id="art-history-title">История</h1><button class="button secondary" @click="$emit('export')">Выгрузить в Excel</button></header>
+  <section v-show="!detail" class="sport-page" aria-labelledby="sport-history-title">
+    <header class="sport-page-heading"><h1 id="sport-history-title">История</h1><button class="button secondary" @click="$emit('export')">Выгрузить в Excel</button></header>
     <p v-if="busy" role="status">Загружаем записи…</p>
     <template v-else>
-      <div v-if="error" class="art-options"><p class="error" role="alert">{{ error }}</p><button class="button secondary" @click="load">Повторить</button></div>
+      <div v-if="error" class="sport-options"><p class="error" role="alert">{{ error }}</p><button class="button secondary" @click="load">Повторить</button></div>
       <p v-if="seasonError" class="muted" role="status">{{ seasonError }}</p>
-      <div class="art-options" role="group" aria-label="Период истории">
+      <div class="sport-options" role="group" aria-label="Период истории">
         <button v-for="period in periods" :key="period.months" type="button" class="button" :class="months === period.months ? 'primary' : 'secondary'" :aria-pressed="months === period.months" @click="months = period.months">{{ period.title }}</button>
       </div>
       <section class="surface form-panel form-stack">
@@ -117,18 +117,18 @@ async function close() {
       <section class="surface form-panel form-stack">
         <h2>Записи</h2>
         <p v-if="!visible.length" class="muted">За выбранный период записей нет.</p>
-        <ul v-else class="art-entry-list">
+        <ul v-else class="sport-entry-list">
           <li v-for="row in visible" :key="row.id">
             <button type="button" :disabled="Boolean(detailBusy)" :aria-busy="detailBusy === row.id" @click="open(row, $event)">
-              <strong>{{ formatDate(row.filled_at, true) }}</strong><span>Переносимость {{ row.tolerance }}/5 · {{ seasons[row.season_period] }}</span><span class="art-record-status" :data-status="row.urgent ? 'urgent' : row.red_flag ? 'attention' : 'normal'">{{ statusLabel(row) }}</span>
+              <strong>{{ formatDate(row.filled_at, true) }}</strong><span>Переносимость {{ row.tolerance }}/5 · {{ seasons[row.season_period] }}</span><span class="sport-record-status" :data-status="row.urgent ? 'urgent' : row.red_flag ? 'attention' : 'normal'">{{ statusLabel(row) }}</span>
             </button>
           </li>
         </ul>
       </section>
       <section class="surface form-panel form-stack">
         <h2>Изменения профиля</h2>
-        <div v-if="visibleChanges.length" class="art-table-wrap">
-          <table class="art-table"><thead><tr><th scope="col">Дата</th><th scope="col">Поле</th><th scope="col">Прежнее значение</th><th scope="col">Новое значение</th></tr></thead>
+        <div v-if="visibleChanges.length" class="sport-table-wrap">
+          <table class="sport-table"><thead><tr><th scope="col">Дата</th><th scope="col">Поле</th><th scope="col">Прежнее значение</th><th scope="col">Новое значение</th></tr></thead>
             <tbody><tr v-for="(row, index) in visibleChanges" :key="index"><td>{{ formatDate(row.changed_at, true) }}</td><td>{{ profileChangeLabels[row.field] || row.field }}</td><td>{{ changeValue(row.field, row.old_value) || '—' }}</td><td>{{ changeValue(row.field, row.new_value) || '—' }}</td></tr></tbody>
           </table>
         </div>

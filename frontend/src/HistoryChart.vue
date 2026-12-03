@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { formatDate, seasons } from '../../src/lib/forms'
-import { chartDate, chartDay, numberFormat, type SeasonBand, type Series } from './history'
+import { formatDate, seasons } from './lib/forms'
+import { chartDate, chartDay, numberFormat, type SeasonBand, type Series } from './lib/history'
 
 const props = defineProps<{ series: Series[]; season: SeasonBand[]; start: number; end: number; bounds?: [number, number]; label: string }>()
-const colors = ['var(--art-series-1)', 'var(--art-series-2)', 'var(--art-series-3)']
+const colors = ['var(--sport-series-1)', 'var(--sport-series-2)', 'var(--sport-series-3)']
 const ordered = computed(() => props.series.map((series) => ({
   ...series,
   points: series.points.filter(({ date }) => chartDay(date) >= props.start && chartDay(date) <= props.end)
@@ -26,11 +26,11 @@ const days = computed(() => [...new Set([props.start, Math.round((props.start + 
 </script>
 
 <template>
-  <div v-if="ordered.length" class="art-history-chart">
+  <div v-if="ordered.length" class="sport-history-chart">
     <svg :viewBox="`0 0 ${width} ${height}`" role="img" :aria-label="label">
-      <rect v-for="band in season" :key="band.start" :x="x(band.start)" y="13" :width="x(band.end) - x(band.start)" :height="height - 43" :class="`art-season-${band.season}`" />
+      <rect v-for="band in season" :key="band.start" :x="x(band.start)" y="13" :width="x(band.end) - x(band.start)" :height="height - 43" :class="`sport-season-${band.season}`" />
       <g v-for="tick in ticks" :key="tick">
-        <line x1="46" :x2="width - 17" :y1="y(tick)" :y2="y(tick)" class="art-grid-line" />
+        <line x1="46" :x2="width - 17" :y1="y(tick)" :y2="y(tick)" class="sport-grid-line" />
         <text x="42" :y="y(tick) + 4" text-anchor="end">{{ numberFormat.format(tick) }}</text>
       </g>
       <g v-for="(row, index) in ordered" :key="row.key" :style="{ color: colors[index % colors.length] }">
@@ -39,20 +39,20 @@ const days = computed(() => [...new Set([props.start, Math.round((props.start + 
       </g>
       <text v-for="(day, index) in days" :key="day" :x="x(day)" :y="height - 8" :text-anchor="index === 0 ? 'start' : index === days.length - 1 ? 'end' : 'middle'">{{ formatDate(chartDate(day)) }}</text>
     </svg>
-    <ul class="art-legend" aria-label="Ряды данных">
+    <ul class="sport-legend" aria-label="Ряды данных">
       <li v-for="(row, index) in ordered" :key="row.key"><span :style="{ color: colors[index % colors.length], borderTopStyle: index === 1 ? 'dashed' : index === 2 ? 'dotted' : 'solid' }" />{{ row.title }}</li>
     </ul>
-    <ul v-if="season.length" class="art-legend" aria-label="Периоды сезона">
-      <li v-for="item in [...new Set(season.map(band => band.season))]" :key="item"><span :class="`art-season-${item}`" />{{ seasons[item] }}</li>
+    <ul v-if="season.length" class="sport-legend" aria-label="Периоды сезона">
+      <li v-for="item in [...new Set(season.map(band => band.season))]" :key="item"><span :class="`sport-season-${item}`" />{{ seasons[item] }}</li>
     </ul>
-    <details class="art-details">
+    <details class="sport-details">
       <summary>Значения графика</summary>
-      <div class="art-table-wrap">
-        <table class="art-table"><thead><tr><th scope="col">Дата</th><th scope="col">Показатель</th><th scope="col">Значение</th></tr></thead>
+      <div class="sport-table-wrap">
+        <table class="sport-table"><thead><tr><th scope="col">Дата</th><th scope="col">Показатель</th><th scope="col">Значение</th></tr></thead>
           <tbody><template v-for="row in ordered" :key="row.key"><tr v-for="point in row.points" :key="point.id"><td>{{ formatDate(point.date, point.date.length > 10) }}</td><td>{{ row.title }}</td><td>{{ numberFormat.format(point.value) }}</td></tr></template></tbody>
         </table>
       </div>
-      <ul v-if="season.length" class="art-season-list"><li v-for="band in season" :key="band.start">{{ formatDate(chartDate(band.start)) }} – {{ formatDate(chartDate(band.end)) }} · {{ seasons[band.season] }}</li></ul>
+      <ul v-if="season.length" class="sport-season-list"><li v-for="band in season" :key="band.start">{{ formatDate(chartDate(band.start)) }} – {{ formatDate(chartDate(band.end)) }} · {{ seasons[band.season] }}</li></ul>
     </details>
   </div>
   <p v-else class="empty-chart">За выбранный период данных нет.</p>

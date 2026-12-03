@@ -350,12 +350,12 @@ export function useSession() {
     return true
   }
 
-  async function logout() {
+  async function logout({ accountDeleted = false } = {}) {
     const account = user.value
     clearTimeout(draftTimer)
     await draftRequest
-    if (online.value && !pending.value) await syncDraft()
-    if (online.value) await api.logout().catch(() => {})
+    if (!accountDeleted && online.value && !pending.value) await syncDraft()
+    if (!accountDeleted && online.value) await api.logout().catch(() => {})
     else tokens.clearTokens()
     for (const name of ['profile', 'home', 'sports', 'draft', 'pending', 'result']) store(`${account}:${name}`, null)
     user.value = null

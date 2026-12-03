@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import type { SportApiClient } from '../../src/api/client'
-import { messageFor } from '../../src/lib/session'
-import type { Appearance } from './appearance'
-import { pinPattern, type Pin } from './pin'
+import type { SportApiClient } from './api/client'
+import { messageFor } from './lib/session'
+import type { Appearance } from './lib/appearance'
+import { pinPattern, type Pin } from './lib/pin'
 import PrivacyInfo from './PrivacyInfo.vue'
 
 const props = defineProps<{ api: SportApiClient; appearance: Appearance; pin: Pin; accountDeleted: () => Promise<void> }>()
@@ -90,22 +90,22 @@ async function deleteAccount() {
 </script>
 
 <template>
-  <section class="art-page" aria-labelledby="art-settings-title">
-    <h1 id="art-settings-title">Настройки</h1>
+  <section class="sport-page" aria-labelledby="sport-settings-title">
+    <h1 id="sport-settings-title">Настройки</h1>
     <section class="surface form-panel form-stack">
       <h2>Напоминания</h2>
       <p v-if="loading" role="status">Загружаем настройки…</p>
       <form v-if="ready" class="form-stack" @submit.prevent="saveReminder">
         <div class="field-grid">
           <label>Время напоминаний<input v-model="time" type="time" required :disabled="saving" /></label>
-          <label>Часовой пояс<input v-model="zone" list="art-timezones" maxlength="64" required :disabled="saving" /></label>
-          <datalist id="art-timezones"><option v-for="name in [...new Set([browserZone, 'UTC', ...zones])]" :key="name" :value="name" /></datalist>
+          <label>Часовой пояс<input v-model="zone" list="sport-timezones" maxlength="64" required :disabled="saving" /></label>
+          <datalist id="sport-timezones"><option v-for="name in [...new Set([browserZone, 'UTC', ...zones])]" :key="name" :value="name" /></datalist>
         </div>
-        <div class="art-options"><button type="submit" class="button primary" :disabled="saving">Сохранить время</button><button type="button" class="button secondary" :disabled="saving" @click="zone = browserZone">Часовой пояс устройства</button></div>
+        <div class="sport-options"><button type="submit" class="button primary" :disabled="saving">Сохранить время</button><button type="button" class="button secondary" :disabled="saving" @click="zone = browserZone">Часовой пояс устройства</button></div>
       </form>
       <p v-if="reminderStatus" role="status">{{ reminderStatus }}</p>
       <p v-if="reminderError" class="error" role="alert">{{ reminderError }}</p>
-      <button v-if="!ready && !loading && reminderError" class="button secondary art-fit" @click="loadReminder">Повторить</button>
+      <button v-if="!ready && !loading && reminderError" class="button secondary sport-fit" @click="loadReminder">Повторить</button>
     </section>
     <section class="surface form-panel form-stack">
       <h2>Внешний вид</h2>
@@ -123,7 +123,7 @@ async function deleteAccount() {
           <label>Новый PIN (4–8 цифр)<input v-model="newPin" type="password" inputmode="numeric" autocomplete="off" :pattern="pinPattern" maxlength="8" required /></label>
           <label>Повторите PIN<input v-model="repeatPin" type="password" inputmode="numeric" autocomplete="off" :pattern="pinPattern" maxlength="8" required /></label>
         </div>
-        <div class="art-options"><button type="submit" class="button primary" :disabled="pinBusy">Сохранить PIN</button><button v-if="pin.enabled.value" type="button" class="button secondary" :disabled="pinBusy || !currentPin" @click="savePin(true)">Отключить PIN</button></div>
+        <div class="sport-options"><button type="submit" class="button primary" :disabled="pinBusy">Сохранить PIN</button><button v-if="pin.enabled.value" type="button" class="button secondary" :disabled="pinBusy || !currentPin" @click="savePin(true)">Отключить PIN</button></div>
       </form>
       <p v-if="pinStatus" role="status">{{ pinStatus }}</p>
       <p v-if="pinError" class="error" role="alert">{{ pinError }}</p>
@@ -135,12 +135,12 @@ async function deleteAccount() {
     <section class="surface form-panel form-stack">
       <h2>Удаление аккаунта</h2>
       <p>При удалении аккаунта или отзыве согласия профиль и история самооценок будут удалены с сервера. Восстановить их будет нельзя.</p>
-      <div v-if="!changingAccount" class="art-options"><button type="button" class="button art-danger" @click="setAccountAction('delete')">Удалить аккаунт</button><button type="button" class="button secondary" @click="setAccountAction('revoke')">Отозвать согласие</button></div>
+      <div v-if="!changingAccount" class="sport-options"><button type="button" class="button sport-danger" @click="setAccountAction('delete')">Удалить аккаунт</button><button type="button" class="button secondary" @click="setAccountAction('revoke')">Отозвать согласие</button></div>
       <form v-else class="form-stack" @submit.prevent="deleteAccount">
         <label>Пароль аккаунта<input v-model="password" type="password" autocomplete="current-password" required :disabled="deleting" /></label>
         <label class="check-label"><input v-model="confirmed" type="checkbox" required :disabled="deleting" />Подтверждаю удаление профиля и самооценок</label>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
-        <div class="art-options"><button type="submit" class="button art-danger" :disabled="deleting || !confirmed">{{ changingAccount === 'revoke' ? 'Отозвать согласие и удалить аккаунт' : 'Удалить данные и аккаунт' }}</button><button type="button" class="button secondary" :disabled="deleting" @click="setAccountAction('')">Отмена</button></div>
+        <div class="sport-options"><button type="submit" class="button sport-danger" :disabled="deleting || !confirmed">{{ changingAccount === 'revoke' ? 'Отозвать согласие и удалить аккаунт' : 'Удалить данные и аккаунт' }}</button><button type="button" class="button secondary" :disabled="deleting" @click="setAccountAction('')">Отмена</button></div>
       </form>
     </section>
   </section>

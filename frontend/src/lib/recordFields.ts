@@ -1,5 +1,5 @@
-import { illnessFrequency, questions, steps, symptoms, syncopeDetails, type Answers } from '../../src/lib/forms'
-import { answerKey } from '../../src/lib/scoring'
+import { illnessFrequency, questions, steps, symptoms, syncopeDetails, type Answers } from './forms'
+import { answerKey } from './scoring'
 
 export function answerText(value: unknown): string {
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет'

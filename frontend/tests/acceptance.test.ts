@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
-import content from './restq-content.json'
-import { exportSheets, makeWorkbook, sheetNames, type ExportData } from './workbook'
-import { chartDay, hrvSeries, seasonBands, windowStart, type Entry, type EntryDetail } from './src/history'
-import { restqComplete, restqLastPage, restqNumbers, restqPage, restqRequired, resultReport, validateContent } from './src/restq'
+import content from '../src/data/restq-content.json'
+import { exportSheets, makeWorkbook, sheetNames, type ExportData } from '../src/lib/workbook'
+import { chartDay, hrvSeries, seasonBands, windowStart, type Entry, type EntryDetail } from '../src/lib/history'
+import { restqComplete, restqLastPage, restqNumbers, restqPage, restqRequired, resultReport, validateContent } from '../src/lib/restq'
 import type { RestqAnswers } from '../src/lib/forms'
 
 const allAnswers: RestqAnswers = { timing: 'after', answers: Object.fromEntries(restqNumbers.map(n => [n, 2])) }

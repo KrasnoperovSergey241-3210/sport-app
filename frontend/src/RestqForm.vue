@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import type { RestqAnswers } from '../../src/lib/forms'
-import { frequencyLabels, restqComplete, restqContent, restqItemCount, restqLastPage, restqNumbers, restqPage, restqPageSize, timingLabels, validAnswer } from './restq'
+import type { RestqAnswers } from './lib/forms'
+import { frequencyLabels, restqComplete, restqContent, restqItemCount, restqLastPage, restqNumbers, restqPage, restqPageSize, timingLabels, validAnswer } from './lib/restq'
 
 const props = defineProps<{ current?: RestqAnswers | null; busy: boolean }>()
 const emit = defineEmits<{ save: [value: RestqAnswers] }>()
@@ -60,7 +60,7 @@ function advance() {
 </script>
 
 <template>
-  <section class="art-restq form-stack" aria-labelledby="restq-title">
+  <section class="sport-restq form-stack" aria-labelledby="restq-title">
     <h3 id="restq-title" ref="heading" tabindex="-1">RESTQ-Sport</h3>
     <template v-if="showingComplete && complete">
       <p role="status">Заполнено {{ restqItemCount }} из {{ restqItemCount }} · {{ timingLabels[timing!] }}</p>
@@ -69,10 +69,10 @@ function advance() {
     <p v-else-if="!restqContent" class="inline-note" role="status">Тексты RESTQ-Sport пока не загружены. Сохраните черновик и вернитесь к анкете позже.</p>
     <template v-else>
       <template v-if="page < 0">
-        <p class="art-instruction">{{ restqContent.instruction }}</p>
+        <p class="sport-instruction">{{ restqContent.instruction }}</p>
         <fieldset>
           <legend>Вы заполняете опросник до или после нагрузки?</legend>
-          <div class="art-options">
+          <div class="sport-options">
             <label v-for="(text, value) in timingLabels" :key="value" class="check-label"><input type="radio" name="restq-timing" :checked="timing === value" :disabled="busy" @change="setTiming(value)" />{{ text }}</label>
           </div>
         </fieldset>
@@ -82,8 +82,8 @@ function advance() {
           <p>Утверждения {{ items[0] }}–{{ items[items.length - 1] }} из {{ restqItemCount }} · за последние 3 дня и ночи</p>
           <progress :value="answered" :max="restqItemCount" aria-label="Заполнено утверждений RESTQ-Sport" />
         </div>
-        <ol class="art-frequency" start="0"><li v-for="(label, value) in frequencyLabels" :key="value">{{ value }} · {{ label }}</li></ol>
-        <fieldset v-for="number in items" :key="number" class="rating art-rating">
+        <ol class="sport-frequency" start="0"><li v-for="(label, value) in frequencyLabels" :key="value">{{ value }} · {{ label }}</li></ol>
+        <fieldset v-for="number in items" :key="number" class="rating sport-rating">
           <legend>{{ number }}. {{ restqContent.statements[number - 1] }}</legend>
           <div class="rating-row">
             <label v-for="(label, value) in frequencyLabels" :key="value" class="option">
@@ -94,7 +94,7 @@ function advance() {
         </fieldset>
       </template>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <div class="art-options">
+      <div class="sport-options">
         <button v-if="page >= 0" type="button" class="button secondary" :disabled="busy" @click="show(page - 1)">Назад в RESTQ-Sport</button>
         <button type="button" class="button primary" :disabled="busy" @click="advance">{{ page < 0 ? (answered && !complete ? 'Продолжить RESTQ-Sport' : 'Открыть утверждения') : page === restqLastPage ? 'Завершить RESTQ-Sport' : 'Следующие утверждения' }}</button>
       </div>

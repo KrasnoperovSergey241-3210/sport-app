@@ -9,12 +9,24 @@ import AssessmentResult from './AssessmentResult.vue'
 import { formatDate, needsRestq, profileIdentity, seasons, submissionAnswers, type Answers } from './lib/forms'
 import { localResult, messageFor, useSession, type Result } from './lib/session'
 import type { ProfilePayload } from './api/client'
+import RestqForm from './RestqForm.vue'
+import RestqChart from './RestqChart.vue'
+import HistoryPage from './HistoryPage.vue'
+import ExportPage from './ExportPage.vue'
+import HelpPage from './HelpPage.vue'
+import SettingsPage from './SettingsPage.vue'
+import PinGate from './PinGate.vue'
+import { reportHints, resultReport, restqRequired } from './lib/restq'
+import { useAppearance } from './lib/appearance'
+import { usePin } from './lib/pin'
 
-type Page = 'welcome' | 'register' | 'login' | 'home' | 'profile' | 'assessment' | 'result'
+const pages = ['welcome', 'register', 'login', 'home', 'profile', 'assessment', 'result', 'history', 'export', 'help', 'settings'] as const
+type Page = typeof pages[number]
 const session = useSession()
 const { api, user, profile, home, sports, settings, draft, pending, lastResult, online, status, syncError, accountReady } = session
 const signedIn = computed(() => Boolean(user.value))
-const pages: Page[] = ['welcome', 'register', 'login', 'home', 'profile', 'assessment', 'result']
+const appearance = useAppearance()
+const pin = usePin(user)
 const pageFromHash = () => pages.find((value) => location.hash === `#${value}`)
 const page = ref<Page>(pageFromHash() || (signedIn.value ? 'home' : 'welcome'))
 const busy = ref(false)
@@ -24,7 +36,7 @@ const preliminary = ref(false)
 const main = ref<HTMLElement>()
 const showLogout = ref(false)
 const effectivePage = computed<Page>(() => {
-  if (!signedIn.value && ['home', 'profile', 'assessment', 'result'].includes(page.value)) return 'welcome'
+  if (!signedIn.value && !['welcome', 'login', 'register', 'help'].includes(page.value)) return 'welcome'
   if (signedIn.value && ['welcome', 'login', 'register'].includes(page.value)) return 'home'
   if (page.value === 'assessment' && !profile.value.is_complete && accountReady.value) return 'profile'
   if (page.value === 'assessment' && !settings.value) return 'home'
@@ -38,7 +50,15 @@ const avatarInitials = computed(() => profileIdentity(
   profile.value.last_name,
 ).initials)
 const latest = computed(() => home.value?.last_assessment)
-const navItems = [{ id: 'home' as const, label: 'Главная', icon: 'home' }, { id: 'assessment' as const, label: 'Самооценка', icon: 'clipboard' }, { id: 'profile' as const, label: 'Мой профиль', icon: 'user' }]
+const navItems = [
+  { id: 'home', label: 'Главная', icon: 'home' },
+  { id: 'assessment', label: 'Самооценка', icon: 'clipboard' },
+  { id: 'history', label: 'История', icon: 'trend' },
+  { id: 'export', label: 'Выгрузка', icon: 'clipboard' },
+  { id: 'profile', label: 'Мой профиль', icon: 'user' },
+  { id: 'help', label: 'Справка', icon: 'info' },
+  { id: 'settings', label: 'Настройки', icon: 'shield' },
+] as const
 
 function go(next: Page) {
   page.value = next
@@ -94,6 +114,8 @@ async function finish(answers: Answers) {
   if (!cfg || busy.value) return
   error.value = ''
   const payload = submissionAnswers(answers)
+  const requiresRestq = restqRequired(answers.tolerance, cfg.thresholds.tolerance_flag_max)
+  if (!requiresRestq) delete payload.restq
   if (needsRestq(answers, cfg)) {
     preliminary.value = true
     result.value = localResult({ client_uuid: draft.value!.client_uuid, answers: payload }, cfg)
@@ -126,6 +148,12 @@ async function openResult() {
   finally { busy.value = false }
 }
 
+async function accountDeleted() {
+  pin.remove()
+  await session.logout({ accountDeleted: true })
+  go('welcome')
+}
+
 async function exit() {
   if (pending.value && !showLogout.value) { showLogout.value = true; return }
   showLogout.value = false
@@ -140,13 +168,22 @@ async function exit() {
 </script>
 
 <template>
-  <div v-if="!signedIn" class="public-shell">
-    <header class="public-header"><a class="brand" href="#welcome" @click.prevent="go('welcome')"><span class="brand-mark"><Icon name="pulse" :size="22" /></span><span>Пульс</span></a><button v-if="effectivePage === 'welcome'" class="button secondary" @click="go('login')">Войти</button><button v-else class="text-button" @click="go('welcome')">На главную</button></header>
+  <PinGate v-if="signedIn && pin.locked.value" :pin="pin" :pending="Boolean(pending)" @sign-out="session.logout()" />
+  <div v-else-if="!signedIn" class="public-shell">
+    <header class="public-header">
+      <a class="brand" href="#welcome" @click.prevent="go('welcome')"><span class="brand-mark"><Icon name="pulse" :size="22" /></span><span>Пульс</span></a>
+      <div class="sport-options">
+        <button v-if="effectivePage !== 'help'" class="text-button" @click="go('help')">Справка</button>
+        <button v-if="effectivePage === 'welcome'" class="button secondary" @click="go('login')">Войти</button>
+        <button v-else class="text-button" @click="go('welcome')">На главную</button>
+      </div>
+    </header>
     <main ref="main" tabindex="-1" class="public-main">
       <Transition name="page" mode="out-in">
         <section v-if="effectivePage === 'welcome'" key="welcome" class="public-hero hero">
           <div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Дневник спортсмена</span><h1>Самоконтроль<br />спортсмена</h1><p>Оценивайте самочувствие, следите за переносимостью нагрузки и замечайте изменения на протяжении сезона.</p><button class="button light" @click="go('register')">Создать аккаунт</button><p class="age-note">Для спортсменов от 18 лет</p></div>
         </section>
+        <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" />
         <AuthForm v-else :key="effectivePage" :api="api" :registration="effectivePage === 'register'" @authenticated="authenticated" />
       </Transition>
     </main>
@@ -155,7 +192,10 @@ async function exit() {
     <aside class="sidebar">
       <a class="brand" href="#home" @click.prevent="go('home')"><span class="brand-mark"><Icon name="pulse" :size="22" /></span><span>Пульс<small>Дневник спортсмена</small></span></a>
       <nav aria-label="Основная навигация"><button v-for="item in navItems" :key="item.id" class="nav-item" :class="{ active: effectivePage === item.id || (item.id === 'assessment' && effectivePage === 'result') }" :aria-current="effectivePage === item.id ? 'page' : undefined" :disabled="busy" @click="item.id === 'assessment' ? openAssessment() : go(item.id)"><Icon :name="item.icon" :size="19" /><span>{{ item.label }}</span></button></nav>
-      <div class="sidebar-bottom"><button class="nav-item" :disabled="busy" @click="exit"><Icon name="logOut" :size="19" /><span>Выйти</span></button></div>
+      <div class="sidebar-bottom">
+        <button v-if="pin.enabled.value" class="nav-item" @click="pin.lock()"><Icon name="shield" :size="19" />Заблокировать</button>
+        <button class="nav-item" :disabled="busy" @click="exit"><Icon name="logOut" :size="19" /><span>Выйти</span></button>
+      </div>
     </aside>
     <main ref="main" tabindex="-1" class="workspace">
       <header class="topbar">
@@ -181,8 +221,16 @@ async function exit() {
           <TrendChart :entries="home?.tolerance_6m || []" />
         </section>
         <ProfileForm v-else-if="effectivePage === 'profile'" key="profile" :profile="profile" :sports="sports" :busy="busy" :error="error" :offline="!online" @save="saveProfile" />
-        <Questionnaire v-else-if="effectivePage === 'assessment' && settings" key="assessment" :profile="profile" :draft="draft" :settings="settings" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')" />
-        <AssessmentResult v-else-if="effectivePage === 'result' && (result || lastResult)" key="result" :assessment="(result || lastResult)!" :preliminary="preliminary" :pending="Boolean(pending)" @home="go('home')" @resume="openAssessment" />
+        <Questionnaire v-else-if="effectivePage === 'assessment' && settings" key="assessment" :profile="profile" :draft="draft" :settings="settings" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')">
+          <template #restq="{ current, save }"><RestqForm :current="current" :busy="busy" @save="save" /></template>
+        </Questionnaire>
+        <HistoryPage v-else-if="effectivePage === 'history'" key="history" :api="api" @export="go('export')" />
+        <ExportPage v-else-if="effectivePage === 'export'" key="export" :api="api" />
+        <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" />
+        <SettingsPage v-else-if="effectivePage === 'settings'" key="settings" :api="api" :appearance="appearance" :pin="pin" :account-deleted="accountDeleted" />
+        <AssessmentResult v-else-if="effectivePage === 'result' && (result || lastResult)" key="result" :assessment="(result || lastResult)!" :preliminary="preliminary" :pending="Boolean(pending)" @home="go('home')" @resume="openAssessment">
+          <template #restq><RestqChart :report="resultReport((result || lastResult)!, pending?.answers.restq)" :hints="reportHints((result || lastResult)!)" /></template>
+        </AssessmentResult>
       </Transition>
       <div v-if="showLogout" class="overlay" @click.self="showLogout = false"><div class="surface form-panel dialog" role="alertdialog" aria-modal="true" aria-label="Выход из аккаунта" @keydown.esc="showLogout = false"><h2>Выйти из аккаунта?</h2><p>Неотправленная самооценка будет удалена из этой вкладки.</p><div class="form-actions"><button class="button secondary" @click="showLogout = false">Остаться</button><button class="button primary" @click="exit">Выйти</button></div></div></div>
     </main>

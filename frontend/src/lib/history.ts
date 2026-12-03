@@ -1,6 +1,6 @@
-import type { ProfileChangeItem } from '../../src/api/client'
-import { dateKey, hrvConditions, hrvMetrics, seasons, type Answers, type Season } from '../../src/lib/forms'
-import type { Result } from '../../src/lib/session'
+import type { ProfileChangeItem } from '../api/client'
+import { dateKey, hrvConditions, hrvMetrics, seasons, type Answers, type Season } from './forms'
+import type { Result } from './session'
 import type { RestqReport } from './restq'
 
 export interface SportSnapshot {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { pinPattern, type Pin } from './pin'
+import { pinPattern, type Pin } from './lib/pin'
 
 const props = defineProps<{ pin: Pin; pending: boolean }>()
 const emit = defineEmits<{ signOut: [] }>()
@@ -28,7 +28,7 @@ async function submit() {
       <button v-if="!confirmExit" type="button" class="button secondary" :disabled="busy" @click="pending ? confirmExit = true : emit('signOut')">Выйти из аккаунта</button>
       <div v-else class="form-stack">
         <p class="inline-note" role="alert">Неотправленная самооценка будет удалена из этой вкладки при выходе.</p>
-        <div class="art-options"><button type="button" class="button secondary" @click="confirmExit = false">Остаться</button><button type="button" class="button art-danger" @click="emit('signOut')">Выйти из аккаунта</button></div>
+        <div class="sport-options"><button type="button" class="button secondary" @click="confirmExit = false">Остаться</button><button type="button" class="button sport-danger" @click="emit('signOut')">Выйти из аккаунта</button></div>
       </div>
     </form>
   </main>
