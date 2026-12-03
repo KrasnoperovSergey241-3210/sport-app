@@ -1,0 +1,20 @@
+{
+  "name": "sport-app-artem",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --config ../vite.artem.config.mts",
+    "build": "vite build --config ../vite.artem.config.mts",
+    "preview": "vite preview --config ../vite.artem.config.mts",
+    "test": "tsx --test ../tests/*.test.ts acceptance.test.ts",
+    "acceptance": "node acceptance.mjs",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "playwright-core": "1.57.0",
+    "read-excel-file": "9.3.20"
+  },
+  "dependencies": {
+    "write-excel-file": "4.1.1"
+  }
+}

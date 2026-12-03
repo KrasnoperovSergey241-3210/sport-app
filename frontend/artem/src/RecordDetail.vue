@@ -1,0 +1,45 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import AssessmentResult from '../../src/AssessmentResult.vue'
+import { formatDate, hrvConditions, hrvMetrics, seasons } from '../../src/lib/forms'
+import { numberFormat, type EntryDetail } from './history'
+import { answerText, extraAnswers, questionsForRecord } from './recordFields'
+import { frequencyLabels, reportHints, restqContent, restqNumbers } from './restq'
+import RestqChart from './RestqChart.vue'
+
+const props = defineProps<{ detail: EntryDetail }>()
+defineEmits<{ back: [] }>()
+const answers = computed(() => [
+  ...questionsForRecord.map(({ id, text, key }) => ({ title: `${id}. ${text}`, value: answerText(props.detail.answers[key]) })),
+  ...extraAnswers.map(({ title, read }) => ({ title, value: answerText(read(props.detail.answers)) })),
+].filter(({ value }) => value !== ''))
+</script>
+
+<template>
+  <div class="art-page">
+    <button class="button secondary art-fit" @click="$emit('back')">К списку записей</button>
+    <AssessmentResult :assessment="detail" :preliminary="false" :pending="false" @home="$emit('back')">
+      <template #home-label>К списку записей</template>
+      <template #restq><RestqChart :report="detail.restq" :hints="reportHints(detail)" /></template>
+    </AssessmentResult>
+    <section class="surface form-panel form-stack">
+      <h2>Параметры на дату самооценки</h2>
+      <dl class="art-data-list">
+        <div><dt>Вид спорта</dt><dd>{{ detail.sport.name }}</dd></div>
+        <div><dt>Возраст</dt><dd>{{ detail.age }}</dd></div>
+        <div><dt>Период сезона</dt><dd>{{ seasons[detail.season_period] }}</dd></div>
+        <div><dt>Тренировок в неделю</dt><dd>{{ detail.trainings_per_week }}</dd></div>
+        <div><dt>Часов в неделю</dt><dd>{{ numberFormat.format(detail.hours_per_week) }}</dd></div>
+        <div><dt>Переносимость</dt><dd>{{ detail.tolerance }} из 5</dd></div>
+        <div v-if="detail.hrv.value !== null"><dt>ВРС</dt><dd>{{ numberFormat.format(detail.hrv.value) }} мс · {{ detail.hrv.metric ? hrvMetrics[detail.hrv.metric] : 'Показатель неизвестен' }}<template v-if="detail.hrv.device"> · {{ detail.hrv.device }}</template><template v-if="detail.hrv.date"> · {{ formatDate(detail.hrv.date) }}</template><template v-if="detail.hrv.conditions"> · {{ hrvConditions[detail.hrv.conditions] }}</template></dd></div>
+        <div v-else><dt>ВРС</dt><dd>Не измерялась</dd></div>
+      </dl>
+      <details class="art-details"><summary>Ответы самооценки</summary>
+        <dl class="art-data-list"><div v-for="row in answers" :key="row.title"><dt>{{ row.title }}</dt><dd>{{ row.value }}</dd></div></dl>
+      </details>
+      <details v-if="detail.restq?.answers" class="art-details"><summary>Ответы RESTQ-Sport</summary>
+        <dl class="art-data-list"><div v-for="number in restqNumbers" :key="number"><dt>{{ restqContent ? `${number}. ${restqContent.statements[number - 1]}` : `Утверждение ${number}` }}</dt><dd>{{ detail.restq.answers[number] }} · {{ frequencyLabels[detail.restq.answers[number]] }}</dd></div></dl>
+      </details>
+    </section>
+  </div>
+</template>
