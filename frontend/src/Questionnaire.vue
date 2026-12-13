@@ -5,7 +5,7 @@ import Choice from './Choice.vue'
 import MeasurementSummary from './MeasurementSummary.vue'
 import type { ProfilePayload } from './api/client'
 import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, initialAnswers, needsRestq, numberIn, localDay, formatDate, questions, seasons, steps, symptoms, syncopeDetails, validateStep, type Answers, type RestqAnswers } from './lib/forms'
-import { answerKey, evaluateAssessment, isElevatedPressure, kerdoClass, kerdoIndex } from './lib/scoring'
+import { answerKey, evaluateAssessment, isElevatedPressure } from './lib/scoring'
 import type { Draft, PublicSettings } from './lib/session'
 import { restqRequired } from './lib/restq'
 import { questionLabel } from './lib/recordFields'
@@ -59,12 +59,6 @@ const pressure = computed(() => {
 })
 const elevatedPressure = computed(() =>
   Boolean(pressure.value && isElevatedPressure(pressure.value.sbp, pressure.value.dbp, pressureLimits.value)))
-const kerdo = computed(() => {
-  if (pressure.value?.pulse == null) return null
-  const value = kerdoIndex(pressure.value.dbp, pressure.value.pulse)
-  const { kerdo_low, kerdo_high } = props.settings.thresholds
-  return { value, ...props.settings.texts.kerdo[kerdoClass(value, kerdo_low, kerdo_high)] }
-})
 watch(() => answers.value.hrv.has_device, yes => {
   if (yes && !answers.value.hrv.date) answers.value.hrv.date = dateKey()
 })
@@ -160,6 +154,11 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
               <div class="rating-row"><label v-for="n in 5" :key="n" class="option"><input v-model="answers.tolerance" type="radio" name="tolerance" :value="n" /><span>{{ n }}</span></label></div>
               <div class="rating-scale"><span>1 — очень плохо</span><span>5 — очень хорошо</span></div>
             </fieldset>
+            <label v-if="step === 4 && formVersion > 1">
+              Как часто вы болели за последние 6 месяцев?
+              <select v-model="answers.q4_4" aria-describedby="illness-frequency-note"><option disabled value="">Выберите вариант</option><option v-for="(label, key) in illnessFrequency" :key="key" :value="key">{{ label }}</option></select>
+              <small id="illness-frequency-note" class="muted">Учитывайте и последний месяц. Ответ сохранится в истории.</small>
+            </label>
             <template v-for="question in questions[step] || []" :key="question.id">
               <Choice v-model="answers[answerKey(question.id)]" :name="question.id" :question="questionLabel(question.id, question.text, formVersion).replace('{bp}', `${settings.thresholds.sbp_max}/${settings.thresholds.dbp_max}`)" :help="hints[question.id]" />
               <fieldset v-if="question.id === '3.3' && answers.q3_3" class="follow-up">
@@ -178,10 +177,7 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
                 <label v-if="answers.q4_2.includes('other')">Другой симптом<input v-model.trim="answers.q4_2_other" maxlength="200" /></label>
                 <label>Сколько недель назад вы болели?<input v-model.number="answers.q4_3" type="number" min="1" max="4" /><small>Если прошло меньше недели, укажите 1.</small></label>
               </fieldset>
-              <div class="form-stack">
-                <label>{{ formVersion === 1 ? 'Сколько раз вы болели за последний месяц?' : 'Как часто вы болели за последние 6 месяцев?' }}<select v-model="answers.q4_4" aria-describedby="illness-frequency-note"><option disabled value="">Выберите вариант</option><option v-for="(label, key) in illnessFrequency" :key="key" :value="key">{{ label }}</option></select></label>
-                <small id="illness-frequency-note" class="muted">{{ formVersion === 1 ? 'Ответ сохраняется в истории.' : 'Учитывайте и последний месяц. Ответ сохраняется в истории и не влияет на результат.' }}</small>
-              </div>
+              <label v-if="formVersion === 1">Сколько раз вы болели за последний месяц?<select v-model="answers.q4_4"><option disabled value="">Выберите вариант</option><option v-for="(label, key) in illnessFrequency" :key="key" :value="key">{{ label }}</option></select></label>
             </template>
             <a v-if="step === 5" class="text-button sport-link" :href="measurementGuide" target="_blank" rel="noopener noreferrer">Как измерить давление и пульс</a>
             <div v-if="step === 5" class="field-grid">
@@ -206,7 +202,7 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
                   <label>Пульс, уд/мин<input v-model.number="answers.bp.pulse" type="number" inputmode="numeric" min="30" max="200" /></label>
                 </div>
                 <p v-if="pressureOrderError" id="pressure-order-error" ref="pressureOrderAlert" class="error" role="alert" tabindex="-1">Верхнее давление должно быть выше нижнего.</p>
-                <MeasurementSummary v-if="elevatedPressure || kerdo" :pressure="pressure" :elevated="elevatedPressure" :limits="pressureLimits" :kerdo="kerdo" preview />
+                <MeasurementSummary v-if="elevatedPressure" :pressure="pressure" :elevated="elevatedPressure" :limits="pressureLimits" preview />
               </div>
             </template>
             <template v-if="step === 8">

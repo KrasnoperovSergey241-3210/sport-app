@@ -100,13 +100,17 @@ function go(next: Page) {
 }
 
 window.addEventListener('popstate', () => { page.value = pageFromHash() || (signedIn.value ? 'home' : 'welcome'); error.value = '' })
+watch(user, (account, previous) => {
+  if (!previous || account === previous) return
+  result.value = null
+  preliminary.value = false
+  showLogout.value = false
+  go(account ? 'home' : 'login')
+})
 watch(effectivePage, async () => {
   await nextTick()
   main.value?.focus({ preventScroll: true })
   window.scrollTo({ top: 0 })
-})
-watch(user, (current, previous) => {
-  if (!current && previous) { result.value = null; preliminary.value = false; go('login') }
 })
 watch(lastResult, current => {
   if (current && !preliminary.value && (!result.value || result.value.client_uuid === current.client_uuid)) result.value = current
@@ -247,7 +251,10 @@ async function exit() {
 </script>
 
 <template>
-  <PinGate v-if="signedIn && pin.locked.value" :pin="pin" :pending="Boolean(pending)" @sign-out="session.logout()" />
+  <div v-if="session.starting.value" class="public-shell">
+    <p class="muted" role="status">Проверяем вход…</p>
+  </div>
+  <PinGate v-else-if="signedIn && pin.locked.value" :pin="pin" :pending="Boolean(pending)" @sign-out="session.logout()" />
   <div v-else-if="!signedIn" class="public-shell">
     <header class="public-header">
       <a class="brand" href="#welcome" @click.prevent="go('welcome')"><span class="brand-mark"><Icon name="pulse" :size="22" /></span><span>Пульс</span></a>

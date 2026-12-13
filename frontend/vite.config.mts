@@ -7,7 +7,7 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig(({ mode }) => {
   const root = fileURLToPath(new URL('.', import.meta.url))
   const env = loadEnv(mode, root, '')
-  const proxy = { '/api': { target: process.env.SPORT_API_TARGET || env.SPORT_API_TARGET || 'http://127.0.0.1:8000', changeOrigin: true } }
+  const proxy = { '/api': { target: process.env.SPORT_API_TARGET || env.SPORT_API_TARGET || 'http://127.0.0.1:8000' } }
   return {
     root,
     plugins: [vue(), {

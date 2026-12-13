@@ -37,6 +37,7 @@ const indexFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, m
       </dl>
       <p v-if="elevated" :role="preview ? 'status' : undefined">
         <strong v-if="preview">{{ pressure.sbp }}/{{ pressure.dbp }} мм рт. ст. </strong>
+        <template v-if="preview">Сверьте значения с показаниями тонометра. </template>
         <span v-if="limits">Приложение отмечает верхнее давление выше {{ limits.sbp_max }} или нижнее выше {{ limits.dbp_max }} мм рт. ст. </span>
         Покажите результаты спортивному врачу.
       </p>

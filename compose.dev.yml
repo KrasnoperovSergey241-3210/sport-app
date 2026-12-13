@@ -1,5 +1,5 @@
 x-backend: &backend
-  image: sport-backend-dev
+  image: ${COMPOSE_PROJECT_NAME:-sport-dev}-backend
   build:
     context: ./backend
     network: ${SPORT_BUILD_NETWORK:-default}
