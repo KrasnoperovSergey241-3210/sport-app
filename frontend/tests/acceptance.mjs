@@ -52,6 +52,33 @@ async function login(page) {
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller))
 }
 
+async function sharedSession(page, context) {
+  const secondWindow = await context.newPage()
+  await secondWindow.goto(new URL('/#home', origin).href)
+  await wait(secondWindow.getByRole('heading', { name: /Привет/ }))
+  const cookieName = process.env.SPORT_SESSION_COOKIE || 'sessionid'
+  const sessionCookie = (await context.cookies()).find(cookie => cookie.name === cookieName)
+  assert.ok(sessionCookie?.httpOnly)
+  assert.equal(sessionCookie.sameSite, 'Lax')
+  assert.equal(await secondWindow.evaluate(() => sessionStorage.getItem('sport-pulse:auth')), null)
+  const privateContext = await browser.newContext()
+  try {
+    const privateWindow = await privateContext.newPage()
+    await privateWindow.goto(new URL('/#login', origin).href)
+    await wait(privateWindow.getByLabel('Почта или телефон'))
+  } finally { await privateContext.close() }
+  const [logout] = await Promise.all([
+    secondWindow.waitForResponse(response => response.url().endsWith('/api/auth/session/') && response.request().method() === 'DELETE'),
+    button(secondWindow, 'Выйти').click(),
+  ])
+  assert.equal(logout.status(), 204)
+  const signedOut = await secondWindow.request.get(new URL('/api/auth/session/', origin).href)
+  assert.equal((await signedOut.json()).user_code, null)
+  await wait(heading(page, 'Вход в аккаунт'))
+  await secondWindow.close()
+  await login(page)
+}
+
 async function no(page, names) {
   for (const name of names) await page.locator(`input[type="radio"][name="${name}"]`).last().check()
 }
@@ -115,6 +142,9 @@ async function restqAssessment(page, context) {
   await no(page, ['3.3'])
   await button(page, 'Далее').click()
   await wait(heading(page, 'Недавние заболевания'))
+  assert.ok(await page.getByLabel(/Как часто вы болели за последние 6 месяцев/).evaluate(
+    select => select.getBoundingClientRect().top < document.querySelector('[name="4.1"]').getBoundingClientRect().top
+  ))
   await no(page, ['4.1'])
   await page.locator('select').selectOption('none')
   await button(page, 'Далее').click()
@@ -144,9 +174,9 @@ async function restqAssessment(page, context) {
   await wait(pressureAlert)
   assert.equal(await heading(page, 'Индекс Кердо').count(), 0)
   await page.getByLabel('Пульс, уд/мин', { exact: true }).fill('120')
-  await wait(heading(page, 'Индекс Кердо'))
+  await wait(pressureAlert)
   if (process.env.SPORT_UI_SCREENSHOTS) await page.locator('.measurements').screenshot({ path: process.env.SPORT_UI_SCREENSHOTS + '/pressure.png' })
-  await wait(page.getByText('Вегетативное равновесие', { exact: true }))
+  assert.equal(await heading(page, 'Индекс Кердо').count(), 0)
   assert.equal(await page.getByText('Нормальный баланс регуляции организма', { exact: false }).count(), 0)
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   await button(page, 'Далее').click()
@@ -155,6 +185,8 @@ async function restqAssessment(page, context) {
   assert.equal(await page.getByLabel('ВРС, мс').count(), 0)
   await button(page, 'Завершить самооценку').click()
   await wait(heading(page, 'Профиль RESTQ-Sport'))
+  await wait(heading(page, 'Индекс Кердо'))
+  await wait(page.getByText('Вегетативное равновесие', { exact: true }))
   assert.equal(await page.locator('.sport-chart-block').count(), 4)
   assert.equal(await page.locator('.sport-bars li').count(), 19)
   await wait(heading(page, 'Давление выше порога самооценки'))
@@ -328,7 +360,8 @@ async function reopenQueuedRecords(page, context) {
   await context.setOffline(false)
   const reopened = await context.newPage()
   reopened.setDefaultTimeout(10_000)
-  await login(reopened)
+  await reopened.goto(new URL('/#home', origin).href)
+  await wait(reopened.getByRole('heading', { name: /Привет/ }))
   let count = 0
   for (let attempt = 0; attempt < 20; attempt++) {
     count = (await api('/api/assessments/')).length
@@ -341,7 +374,7 @@ async function reopenQueuedRecords(page, context) {
   return reopened
 }
 
-async function settingsAndRemoval(page) {
+async function settingsAndRemoval(page, context) {
   await button(page, 'Справка').click()
   await wait(heading(page, 'Как измерить давление и пульс'))
   await page.getByText('Рисунок с правилами измерения', { exact: true }).click()
@@ -386,6 +419,9 @@ async function settingsAndRemoval(page) {
   assert.ok(await page.getByLabel('Увеличенный шрифт').isChecked())
   assert.ok(await page.getByLabel('Повышенная контрастность').isChecked())
   assert.equal(await button(page, 'Отозвать согласие').count(), 0)
+  const otherWindow = await context.newPage()
+  await otherWindow.goto(new URL('/#home', origin).href)
+  await wait(heading(otherWindow, 'Пульс заблокирован'))
   await wait(page.getByText(/Удаление аккаунта также отзывает согласие/))
   await wait(button(page, 'Выгрузить данные в Excel перед удалением'))
   await button(page, 'Удалить аккаунт').click()
@@ -399,6 +435,8 @@ async function settingsAndRemoval(page) {
   ])
   assert.equal(deletion.status(), 204)
   await wait(page.getByRole('heading', { name: /Самоконтроль\s*спортсмена/ }))
+  await wait(heading(otherWindow, 'Вход в аккаунт'))
+  await otherWindow.close()
   const rejected = await fetch(new URL('/api/assessments/', origin), { headers: { Authorization: `Bearer ${token}` } })
   assert.ok([401, 403].includes(rejected.status))
   token = ''
@@ -439,7 +477,10 @@ try {
     button(page, 'Создать аккаунт').click(),
   ])
   assert.equal(verified.status(), 201)
-  token = (await verified.json()).access
+  const browserRegistration = await verified.json()
+  assert.ok(browserRegistration.user_code)
+  assert.equal(browserRegistration.access, undefined)
+  token = (await api('/api/auth/login/', 'POST', { contact: email, password })).access
   await wait(heading(page, 'Заполните профиль'))
   await api('/api/profile/', 'PATCH', { first_name: 'Артём', last_name: 'Тестов', sex: 'male', sport_custom: 'Плавание',
     start_age_any: 7, start_age_sport: 10, trainings_per_week: 4, hours_per_week: 6.5, season_period: 'preparation' })
@@ -449,6 +490,8 @@ try {
   await wait(page.getByRole('heading', { name: /Привет/ }))
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined))
   await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller))
+  await sharedSession(page, context)
+  console.log('Общая сессия браузера, независимое окно инкогнито и выход во всех вкладках — пройдено')
   const record = await restqAssessment(page, context)
   console.log('RESTQ-Sport, черновик, расчёт без сети и синхронизация — пройдено')
   await checkDashboard(page)
@@ -458,8 +501,8 @@ try {
   console.log('История, ВРС, просмотр записи и выгрузка XLSX — пройдено')
   page = await reopenQueuedRecords(page, context)
   page.on('pageerror', error => errors.push(error.message))
-  console.log('Две офлайн-записи пережили закрытие вкладки и отправились после входа')
-  await settingsAndRemoval(page)
+  console.log('Две офлайн-записи пережили закрытие вкладки и отправились при открытии новой')
+  await settingsAndRemoval(page, context)
   console.log('Справка, напоминания, PIN, оформление и удаление аккаунта — пройдено')
   assert.deepEqual(errors, [], 'Ошибки JavaScript в браузере')
 } finally {

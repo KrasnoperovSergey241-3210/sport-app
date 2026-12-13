@@ -49,6 +49,14 @@ export interface AuthTokensResponse {
   user_code: string;
 }
 
+type SignInResponse = AuthTokensResponse | { user_code: string }
+
+function csrfCookie(name: string | undefined) {
+  if (!name) return undefined;
+  const prefix = `${name}=`;
+  return document.cookie.split('; ').find(item => item.startsWith(prefix))?.slice(prefix.length);
+}
+
 export interface SportItem {
   id: number;
   name: string;
@@ -105,18 +113,22 @@ export interface SportApiClientOptions {
   baseUrl: string;
   storage?: TokenStorage;
   onUnauthorized?: () => void;
+  browserAccount?: () => string | null;
 }
 
 export class SportApiClient {
   private readonly baseUrl: string;
   private readonly storage: TokenStorage;
   private readonly onUnauthorized?: () => void;
+  private readonly browserAccount?: () => string | null;
+  private csrfCookieName: string | undefined;
   private refreshPromise: Promise<string | null> | null = null;
 
   constructor(options: SportApiClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.storage = options.storage ?? createMemoryTokenStorage();
     this.onUnauthorized = options.onUnauthorized;
+    this.browserAccount = options.browserAccount;
   }
 
   private buildUrl(path: string, query?: Record<string, string | number | boolean | undefined | null>): string {
@@ -198,6 +210,7 @@ export class SportApiClient {
       body?: unknown;
       auth?: boolean;
       retryOn401?: boolean;
+      expectedAccount?: string;
     } = {}
   ): Promise<T> {
     const {
@@ -212,7 +225,16 @@ export class SportApiClient {
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
-    if (auth) {
+    if (this.browserAccount) {
+      headers["X-Sport-Session"] = "browser";
+      const account = options.expectedAccount ?? (auth ? this.browserAccount() : null);
+      if (account) headers["X-Sport-Account"] = account;
+      if (method !== "GET") {
+        if (!csrfCookie(this.csrfCookieName)) await this.getBrowserSession();
+        const csrf = csrfCookie(this.csrfCookieName);
+        if (csrf) headers["X-CSRFToken"] = csrf;
+      }
+    } else if (auth) {
       const token = this.storage.getAccessToken();
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
@@ -226,9 +248,10 @@ export class SportApiClient {
     });
 
     if (res.status === 401 && auth && retryOn401) {
-      const nextAccess = await this.refreshAccessToken();
-      if (nextAccess) {
-        return this.request<T>(path, { ...options, retryOn401: false });
+      if (this.browserAccount) this.onUnauthorized?.();
+      else {
+        const nextAccess = await this.refreshAccessToken();
+        if (nextAccess) return this.request<T>(path, { ...options, retryOn401: false });
       }
     }
 
@@ -249,13 +272,23 @@ export class SportApiClient {
     });
   }
 
+  async getBrowserSession() {
+    const session = await this.request<{ user_code: string | null; csrf_cookie: string }>("/api/auth/session/", { auth: false });
+    this.csrfCookieName = session.csrf_cookie;
+    return session;
+  }
+
+  leaveBrowserSession(account: string) {
+    return this.request<void>("/api/auth/session/", { method: "DELETE", auth: false, expectedAccount: account });
+  }
+
   async register(payload: { email: string; password: string; birth_date: string; consent: boolean }) {
-    const data = await this.request<AuthTokensResponse>("/api/auth/register/", {
+    const data = await this.request<SignInResponse>("/api/auth/register/", {
       method: "POST",
       body: payload,
       auth: false,
     });
-    this.storage.setTokens({ access: data.access, refresh: data.refresh });
+    if ("access" in data) this.storage.setTokens(data);
     return data;
   }
 
@@ -267,22 +300,22 @@ export class SportApiClient {
   }
 
   async registerVerify(payload: { contact: string; code: string; password: string }) {
-    const data = await this.request<AuthTokensResponse>("/api/auth/register/verify/", {
+    const data = await this.request<SignInResponse>("/api/auth/register/verify/", {
       method: "POST",
       body: payload,
       auth: false,
     });
-    this.storage.setTokens({ access: data.access, refresh: data.refresh });
+    if ("access" in data) this.storage.setTokens(data);
     return data;
   }
 
   async login(payload: { contact: string; password: string }) {
-    const data = await this.request<AuthTokensResponse>("/api/auth/login/", {
+    const data = await this.request<SignInResponse>("/api/auth/login/", {
       method: "POST",
       body: payload,
       auth: false,
     });
-    this.storage.setTokens({ access: data.access, refresh: data.refresh });
+    if ("access" in data) this.storage.setTokens(data);
     return data;
   }
 
@@ -294,12 +327,12 @@ export class SportApiClient {
   }
 
   async loginOtpVerify(payload: { contact: string; code: string }) {
-    const data = await this.request<AuthTokensResponse>("/api/auth/login/otp/verify/", {
+    const data = await this.request<SignInResponse>("/api/auth/login/otp/verify/", {
       method: "POST",
       body: payload,
       auth: false,
     });
-    this.storage.setTokens({ access: data.access, refresh: data.refresh });
+    if ("access" in data) this.storage.setTokens(data);
     return data;
   }
 

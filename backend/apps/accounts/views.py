@@ -1,9 +1,13 @@
 from datetime import date
 
 from django.conf import settings
+from django.contrib.auth import login, logout
 from django.contrib.auth.password_validation import validate_password
+from django.middleware.csrf import get_token
 from django.utils import timezone
+from django.utils.cache import add_never_cache_headers
 from rest_framework import status
+from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -22,6 +26,7 @@ from apps.core.utils import age_on
 from apps.reminders.services import tz_of
 
 from . import services as svc
+from .authentication import BrowserSessionAuthentication
 from .serializers import (
     ContactSerializer,
     LoginSerializer,
@@ -43,6 +48,30 @@ class PublicView(APIView):
     def get_authenticate_header(self, request):
         return JWTAuthentication().authenticate_header(request)
 
+    def initial(self, request, *args, **kwargs):
+        if request.headers.get("X-Sport-Session") == "browser" and request.method not in ("GET", "HEAD", "OPTIONS"):
+            SessionAuthentication().enforce_csrf(request)
+        super().initial(request, *args, **kwargs)
+
+
+class BrowserSessionView(PublicView):
+    authentication_classes = [BrowserSessionAuthentication]
+
+    def get(self, request):
+        code = str(request.user.code) if request.user.is_authenticated else None
+        if settings.CSRF_COOKIE_NAME not in request.COOKIES:
+            get_token(request._request)
+        response = Response({"user_code": code, "csrf_cookie": settings.CSRF_COOKIE_NAME})
+        add_never_cache_headers(response)
+        return response
+
+    def delete(self, request):
+        user = request.user
+        if user.is_authenticated and str(user.code) == request.headers.get("X-Sport-Account"):
+            audit(request, "logout", "user", user.code, actor=user)
+            logout(request._request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class OtpMixin:
     def otp_response(self, code=None):
@@ -57,9 +86,19 @@ def _check_registration_age(birth, zone="Europe/Moscow"):
         raise DomainError(get_active_settings().data["texts"]["age_restriction"], "age_restriction")
 
 
+def _authenticated_response(request, user, status_code=status.HTTP_200_OK):
+    if request.headers.get("X-Sport-Session") == "browser":
+        login(request._request, user)
+        response = Response({"user_code": str(user.code)}, status=status_code)
+    else:
+        response = Response(svc.tokens_for(user), status=status_code)
+    add_never_cache_headers(response)
+    return response
+
+
 def _registration_response(request, user):
     audit(request, "register", "user", user.code, actor=user)
-    return Response(svc.tokens_for(user), status=status.HTTP_201_CREATED)
+    return _authenticated_response(request, user, status.HTTP_201_CREATED)
 
 
 class RegisterView(PublicView):
@@ -148,7 +187,7 @@ class LoginView(PublicView):
             raise AuthenticationFailed(BAD_LOGIN)
         svc.register_success(user)
         audit(request, "login", "user", user.code, actor=user, method="password")
-        return Response(svc.tokens_for(user))
+        return _authenticated_response(request, user)
 
 
 class LoginOtpStartView(OtpMixin, PublicView):
@@ -177,7 +216,7 @@ class LoginOtpVerifyView(PublicView):
             raise AuthenticationFailed(BAD_LOGIN)
         svc.ensure_not_locked(user)
         audit(request, "login", "user", user.code, actor=user, method="otp")
-        return Response(svc.tokens_for(user))
+        return _authenticated_response(request, user)
 
 
 class PasswordResetStartView(OtpMixin, PublicView):
@@ -253,6 +292,8 @@ class AccountView(APIView):
             raise DomainError("Неверный пароль", "bad_password", 403)
         audit(request, self.audit_action, "user", request.user.code)  # в журнале остаётся только код
         svc.delete_account(request.user)
+        if request.auth is None:
+            logout(request._request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

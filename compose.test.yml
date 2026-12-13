@@ -1,0 +1,40 @@
+services:
+  db:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  api:
+    ports: !reset []
+    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "2"]
+    environment:
+      CACHE_URL: redis://redis:6379/1
+      SECRET_KEY: sport-app-test-only-fixed-placeholder
+      SESSION_COOKIE_NAME: sport_test_sessionid
+      CSRF_COOKIE_NAME: sport_test_csrftoken
+  web:
+    build:
+      target: serve
+    command: !reset null
+    environment:
+      SITE_ADDRESS: http://
+    volumes: !reset []
+    ports: !override ["127.0.0.1:${SPORT_TEST_PORT:-4173}:80"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/readyz"]
+  browser-tests:
+    profiles: ["checks"]
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: browser-tests
+      network: ${SPORT_BUILD_NETWORK:-default}
+    network_mode: service:web
+    environment:
+      SPORT_ACCEPTANCE_URL: http://127.0.0.1
+      SPORT_SESSION_COOKIE: sport_test_sessionid
+    init: true
+    shm_size: 256m
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["/bin/sh", "-ec", "npm run typecheck && npm test && npm run test:e2e"]

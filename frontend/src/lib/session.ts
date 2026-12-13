@@ -67,6 +67,8 @@ export interface Draft {
 }
 
 const key = 'sport-pulse:'
+const offlineUserKey = key + 'offline-user'
+const pendingLogoutKey = key + 'pending-logout'
 function read<T>(name: string): T | null {
   try { return JSON.parse(sessionStorage.getItem(key + name) || 'null') as T | null }
   catch { return null }
@@ -144,13 +146,17 @@ interface AccountCache {
 }
 
 export function useSession() {
-  const auth = read<{ access: string; refresh?: string }>('auth') ?? { access: '' }
-  const user = ref(read<string>('user'))
+  const baseUrl = new URL(import.meta.env.VITE_API_BASE_URL || location.origin, location.origin)
+  const browserMode = baseUrl.origin === location.origin
+  const auth: { access: string; refresh?: string } = (!browserMode && read<typeof auth>('auth')) || { access: '' }
+  if (browserMode) store('auth', null)
+  const user = ref(browserMode && navigator.onLine ? null : read<string>('user'))
   if (!navigator.onLine && !user.value) {
-    const last = localStorage.getItem('sport-pulse:offline-user')
+    const last = localStorage.getItem(offlineUserKey)
     if (last && localStorage.getItem('sport-pulse:pin:' + last)) user.value = last
   }
   const authenticated = ref(Boolean(auth.access))
+  const starting = ref(browserMode && navigator.onLine)
   const profile = ref<ProfilePayload>({})
   const home = ref<Home | null>(null)
   const sports = ref<SportItem[]>([])
@@ -175,6 +181,8 @@ export function useSession() {
   let draftWrites = Promise.resolve()
   let restoreTask: Promise<void> | undefined
   let localRestored = false
+  let sessionVersion = 0
+  let browserCheck: Promise<void> | undefined
 
   const storage: TokenStorage = {
     getAccessToken: () => auth.access || null,
@@ -193,12 +201,16 @@ export function useSession() {
     },
   }
   const api = new SportApiClient({
-    baseUrl: import.meta.env.VITE_API_BASE_URL || location.origin,
+    baseUrl: baseUrl.href,
     storage,
-    onUnauthorized: () => { user.value = null; store('user', null); accountReady.value = false },
+    browserAccount: browserMode ? () => user.value : undefined,
+    onUnauthorized: () => {
+      if (browserMode) void checkBrowserSession()
+      else clearIdentity()
+    },
   })
 
-  async function restore(account: string) {
+  function resetAccountState() {
     localRestored = false
     clearTimeout(draftTimer)
     accountReady.value = false
@@ -212,6 +224,10 @@ export function useSession() {
     lastResult.value = null
     status.value = ''
     syncError.value = ''
+  }
+
+  async function restore(account: string) {
+    resetAccountState()
     try {
       await draftWrites
       const [cache, savedDraft, drafts, savedQueue, config] = await Promise.all([
@@ -327,9 +343,14 @@ export function useSession() {
   }
 
   async function enterAccount(code: string) {
+    sessionVersion++
+    if (browserMode) {
+      authenticated.value = true
+      if (localStorage.getItem(pendingLogoutKey) === code) localStorage.removeItem(pendingLogoutKey)
+    }
     user.value = code
     store('user', code)
-    localStorage.setItem('sport-pulse:offline-user', code)
+    if (localStorage.getItem(offlineUserKey) !== code) localStorage.setItem(offlineUserKey, code)
     restoreTask = restore(code)
     await restoreTask
     await loadAccount()
@@ -515,24 +536,73 @@ export function useSession() {
     return { result: saved && lastResult.value?.client_uuid === request.client_uuid ? lastResult.value : calculated, queued: !saved }
   }
 
+  function clearIdentity() {
+    const account = user.value
+    sessionVersion++
+    storage.clearTokens()
+    user.value = null
+    resetAccountState()
+    store('user', null)
+    if (account && localStorage.getItem(offlineUserKey) === account) localStorage.removeItem(offlineUserKey)
+  }
+
+  function checkBrowserSession(checkAgain = false): Promise<void> {
+    if (!browserMode || !online.value) return Promise.resolve()
+    if (browserCheck) return checkAgain ? browserCheck.then(() => checkBrowserSession()) : browserCheck
+    const version = sessionVersion
+    browserCheck = (async () => {
+      try {
+        let { user_code: code } = await api.getBrowserSession()
+        if (version !== sessionVersion) return
+        const pending = localStorage.getItem(pendingLogoutKey)
+        if (pending) {
+          if (code === pending) {
+            await api.leaveBrowserSession(pending)
+            code = null
+          }
+          if (localStorage.getItem(pendingLogoutKey) === pending) localStorage.removeItem(pendingLogoutKey)
+        }
+        if (version !== sessionVersion) return
+        if (!code) clearIdentity()
+        else if (code !== user.value || !authenticated.value) await enterAccount(code)
+      } catch {
+        // A failed network request cannot establish that the server session ended.
+      } finally {
+        browserCheck = undefined
+      }
+    })()
+    return browserCheck
+  }
+
   async function logout({ accountDeleted = false } = {}) {
     const account = user.value
     clearTimeout(draftTimer)
     await completion
     await draftRequest
-    if (!accountDeleted && online.value && authenticated.value) {
+    if (!accountDeleted && browserMode && account) {
+      localStorage.setItem(pendingLogoutKey, account)
+      if (online.value) {
+        await disconnectPush(api).catch(() => {})
+        try {
+          await api.leaveBrowserSession(account)
+          if (localStorage.getItem(pendingLogoutKey) === account) localStorage.removeItem(pendingLogoutKey)
+        } catch { /* Retry when the browser reconnects. */ }
+      } else await disconnectPush().catch(() => {})
+    } else if (!accountDeleted && online.value && authenticated.value) {
       await disconnectPush(api).catch(() => {})
       await api.logout().catch(() => {})
     } else await disconnectPush().catch(() => {})
-    storage.clearTokens()
-    user.value = null
-    store('user', null)
-    localStorage.removeItem('sport-pulse:offline-user')
+    clearIdentity()
     await draftWrites
     if (accountDeleted && account) await removeOffline(`${account}:`, true)
   }
 
   async function start() {
+    if (browserMode && online.value) {
+      try { await checkBrowserSession() }
+      finally { starting.value = false }
+      return
+    }
     if (!user.value) return
     restoreTask = restore(user.value)
     await restoreTask
@@ -540,17 +610,27 @@ export function useSession() {
   }
 
   async function trySync() {
+    if (browserMode) await checkBrowserSession()
     if (!localRestored) await restoreTask
     await loadAccount()
   }
 
   window.addEventListener('offline', () => { online.value = false })
   window.addEventListener('online', () => { online.value = true; void trySync() })
+  if (browserMode) {
+    window.addEventListener('storage', event => {
+      if (event.key === offlineUserKey) {
+        if (user.value && event.oldValue === user.value && event.newValue !== user.value) clearIdentity()
+        if (online.value) void checkBrowserSession(true)
+      }
+    })
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void checkBrowserSession() })
+  }
   const retryTimer = window.setInterval(() => { if (!document.hidden && queue.value.length) void synchronize() }, 30_000)
   window.addEventListener('pagehide', event => { if (!event.persisted) clearInterval(retryTimer) })
   void start()
   return {
-    api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, online, authenticated,
+    api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, online, authenticated, starting,
     status, syncError, queueErrors, otherDrafts, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
     selectDraft, copyPending, discardPending,
     expireDraft: forgetDraft, complete, synchronize, logout,

@@ -52,6 +52,32 @@ def answers(**over):
     return a
 
 
+def test_browser_session_requires_csrf_and_is_revoked_on_logout(athlete, settings):
+    browser = APIClient(enforce_csrf_checks=True)
+    browser.credentials(HTTP_X_SPORT_SESSION="browser")
+    credentials = {"contact": athlete.email, "password": PASSWORD}
+    assert browser.post("/api/auth/login/", credentials, format="json").status_code == 403
+    bootstrap = browser.get("/api/auth/session/")
+    assert bootstrap.data == {"user_code": None, "csrf_cookie": settings.CSRF_COOKIE_NAME}
+    assert "no-store" in bootstrap["Cache-Control"]
+    token = browser.cookies[settings.CSRF_COOKIE_NAME].value
+    response = browser.post("/api/auth/login/", credentials, format="json", HTTP_X_CSRFTOKEN=token)
+    assert response.status_code == 200
+    assert set(response.data) == {"user_code"}
+    code = response.data["user_code"]
+    assert response.cookies[settings.SESSION_COOKIE_NAME]["httponly"]
+    assert browser.get("/api/auth/session/").data["user_code"] == code
+    assert browser.get("/api/profile/").status_code == 200
+    assert browser.get("/api/profile/", HTTP_X_SPORT_ACCOUNT=str(uuid.uuid4())).status_code == 401
+    assert browser.delete("/api/auth/session/", HTTP_X_SPORT_ACCOUNT=code).status_code == 403
+    old_session = browser.cookies[settings.SESSION_COOKIE_NAME].value
+    token = browser.cookies[settings.CSRF_COOKIE_NAME].value
+    assert browser.delete("/api/auth/session/", HTTP_X_SPORT_ACCOUNT=code, HTTP_X_CSRFTOKEN=token).status_code == 204
+    other_window = APIClient()
+    other_window.cookies[settings.SESSION_COOKIE_NAME] = old_session
+    assert other_window.get("/api/profile/").status_code == 401
+
+
 def post_assessment(c, **over):
     return c.post("/api/assessments/", {"client_uuid": str(uuid.uuid4()), "answers": answers(**over)}, format="json")
 
