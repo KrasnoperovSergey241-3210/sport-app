@@ -17,6 +17,9 @@ export interface Entry {
   id: string
   client_uuid: string
   filled_at: string
+  local_date?: string | null
+  filled_timezone?: string
+  form_version?: number
   age: number
   sport: SportSnapshot
   trainings_per_week: number

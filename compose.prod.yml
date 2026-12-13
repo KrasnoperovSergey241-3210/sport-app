@@ -1,0 +1,119 @@
+x-backend: &backend
+  image: sport-backend:${SPORT_RELEASE:-local}
+  build:
+    context: ./backend
+    network: ${SPORT_BUILD_NETWORK:-default}
+  env_file: ${SPORT_RUNTIME_ENV:?Set SPORT_RUNTIME_ENV to the environment file}
+  environment:
+    DB_HOST: db
+    DB_PORT: 5432
+    DB_USER: sport_app
+    DB_NAME: sport_main
+    PII_DB_USER: sport_pii
+    PII_DB_NAME: sport_pii
+    REDIS_URL: redis://redis:6379/0
+    CACHE_URL: redis://redis:6379/1
+    DEBUG: "False"
+    DEV_ECHO_OTP: "False"
+    ALLOW_UNVERIFIED_REGISTRATION: "False"
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16
+    shm_size: ${SPORT_BACKUP_TMPFS:-256m}
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a PostgreSQL admin password}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a main database password}
+      PII_DB_PASSWORD: ${PII_DB_PASSWORD:?Set a PII database password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/10-init-db.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "postgres", "-h", "127.0.0.1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+    restart: unless-stopped
+
+  release:
+    <<: *backend
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python manage.py migrate --noinput --database=default
+        python manage.py migrate --noinput --database=pii
+        python manage.py import_sports
+        python manage.py collectstatic --noinput
+        python manage.py check
+    volumes:
+      - django_static:/app/staticfiles
+    profiles: ["release"]
+
+  api:
+    <<: *backend
+    volumes:
+      - django_static:/app/staticfiles:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=2"]
+    restart: unless-stopped
+
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "config", "beat", "--loglevel=INFO", "--schedule=/var/lib/sport/beat/schedule"]
+    volumes:
+      - beat_state:/var/lib/sport/beat
+    restart: unless-stopped
+
+  web:
+    image: sport-web:${SPORT_RELEASE:-local}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      network: ${SPORT_BUILD_NETWORK:-default}
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Set SITE_ADDRESS}
+      CADDY_TLS_MODE: ${CADDY_TLS_MODE:-auto}
+      CADDY_GLOBAL_OPTIONS: ${CADDY_GLOBAL_OPTIONS:-}
+    ports:
+      - "${SPORT_BIND:-127.0.0.1}:${SPORT_HTTP_PORT:-8080}:80"
+      - "${SPORT_BIND:-127.0.0.1}:${SPORT_HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - django_static:/django-static:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  beat_state:
+  django_static:
+  caddy_data:
+  caddy_config:

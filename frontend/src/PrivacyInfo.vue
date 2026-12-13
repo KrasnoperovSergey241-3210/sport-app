@@ -1,12 +1,18 @@
 <script setup lang="ts">
-const policyLink = (() => {
+import { computed, ref } from 'vue'
+import type { SportApiClient } from './api/client'
+const props = defineProps<{ api?: SportApiClient }>()
+const documents = ref<Awaited<ReturnType<SportApiClient['getPublicSettings']>>['privacy']>()
+void props.api?.getPublicSettings().then(result => { documents.value = result.privacy }).catch(() => {})
+const policyLink = computed(() => {
   try {
-    const url = new URL(import.meta.env.VITE_PRIVACY_POLICY_URL, window.location.origin)
-    return import.meta.env.VITE_PRIVACY_POLICY_URL && ['https:', 'http:'].includes(url.protocol) ? url.href : ''
+    const value = documents.value?.policy_url || import.meta.env.VITE_PRIVACY_POLICY_URL
+    const url = new URL(value, window.location.origin)
+    return value && ['https:', 'http:'].includes(url.protocol) ? url.href : ''
   } catch { return '' }
-})()
-const operator = import.meta.env.VITE_PRIVACY_OPERATOR as string | undefined
-const contact = import.meta.env.VITE_PRIVACY_CONTACT as string | undefined
+})
+const operator = computed(() => documents.value?.operator || import.meta.env.VITE_PRIVACY_OPERATOR)
+const contact = computed(() => documents.value?.contact || import.meta.env.VITE_PRIVACY_CONTACT)
 </script>
 
 <template>

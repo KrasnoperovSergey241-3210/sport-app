@@ -7,6 +7,7 @@ import { windowStart, periods } from './lib/history'
 import { dateKey } from './lib/forms'
 
 const props = defineProps<{ api: SportApiClient }>()
+defineEmits<{ back: [] }>()
 const months = ref(0)
 const from = ref('')
 const to = ref('')
@@ -31,9 +32,8 @@ async function download() {
   busy.value = true
   try {
     const includeName = include.value
-    // The API filters by server dates. Apply the range to local dates when creating the file.
     const [data, { makeWorkbook }] = await Promise.all([
-      props.api.getExportData({ include_name: includeName }), import('./lib/workbook'),
+      props.api.getExportData({ include_name: includeName, from: range.from || undefined, to: range.to || undefined }), import('./lib/workbook'),
     ])
     const { fileName, blob } = makeWorkbook(data as unknown as ExportData, includeName, range)
     const file = new File([await blob], fileName, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
@@ -59,6 +59,7 @@ async function share() {
 
 <template>
   <section class="sport-page" aria-labelledby="sport-export-title">
+    <button class="text-button sport-fit" @click="$emit('back')">Назад</button>
     <h1 id="sport-export-title">Выгрузка в Excel</h1>
     <form class="surface form-panel form-stack" @submit.prevent="download" @change="prepared = undefined; canShare = false; status = ''">
       <label>Период<select v-model.number="months" aria-label="Период" :disabled="busy"><option v-for="period in periods" :key="period.months" :value="period.months">{{ period.title }}</option><option :value="-1">Задать даты</option></select></label>

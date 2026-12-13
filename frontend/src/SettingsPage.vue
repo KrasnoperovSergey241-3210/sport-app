@@ -4,11 +4,33 @@ import type { SportApiClient } from './api/client'
 import { messageFor } from './lib/session'
 import type { Appearance } from './lib/appearance'
 import { pinPattern, type Pin } from './lib/pin'
+import { connectPush, disconnectPush, getPushSubscription, pushSupported } from './lib/webPush'
 import PrivacyInfo from './PrivacyInfo.vue'
 
-const props = defineProps<{ api: SportApiClient; appearance: Appearance; pin: Pin; accountDeleted: () => Promise<void> }>()
+const props = defineProps<{ api: SportApiClient; appearance: Appearance; pin: Pin; accountDeleted: () => Promise<void>; pending: number }>()
+const emit = defineEmits<{ export: [] }>()
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : []
+const pushKey = ref('')
+const pushOn = ref(false)
+const pushBusy = ref(false)
+const pushError = ref('')
+const supportsPush = pushSupported()
+void getPushSubscription().then(subscription => { pushOn.value = Boolean(subscription) }).catch(() => {})
+
+async function togglePush() {
+  pushBusy.value = true
+  pushError.value = ''
+  try {
+    if (pushOn.value) await disconnectPush(props.api)
+    else await connectPush(props.api, pushKey.value)
+  } catch (error) { pushError.value = (error as Error).message }
+  finally {
+    pushOn.value = Boolean(await getPushSubscription().catch(() => null))
+    pushBusy.value = false
+  }
+}
+
 const time = ref('09:00')
 const zone = ref(browserZone)
 const ready = ref(false)
@@ -26,7 +48,7 @@ const password = ref('')
 const deleteError = ref('')
 const deleting = ref(false)
 const confirmed = ref(false)
-const changingAccount = ref<'delete' | 'revoke' | ''>('')
+const confirmingDeletion = ref(false)
 const policyVersion = ref<string | null>(null)
 
 async function loadReminder() {
@@ -34,6 +56,7 @@ async function loadReminder() {
   reminderError.value = ''
   try {
     const reminder = await props.api.getReminderSettings()
+    pushKey.value = reminder.web_push_key ?? ''
     time.value = reminder.notify_time
     zone.value = reminder.timezone
     ready.value = true
@@ -69,20 +92,19 @@ async function savePin(remove = false) {
   finally { pinBusy.value = false }
 }
 
-function setAccountAction(action: typeof changingAccount.value) {
-  changingAccount.value = action
+function setDeletionConfirmation(open: boolean) {
+  confirmingDeletion.value = open
   password.value = ''
   confirmed.value = false
   deleteError.value = ''
 }
 
 async function deleteAccount() {
-  if (!confirmed.value || !changingAccount.value) return
+  if (!confirmed.value || !confirmingDeletion.value || deleting.value) return
   deleting.value = true
   deleteError.value = ''
   try {
-    if (changingAccount.value === 'revoke') await props.api.revokeConsent(password.value)
-    else await props.api.deleteAccount(password.value)
+    await props.api.revokeConsent(password.value)
     await props.accountDeleted()
   } catch (failure) { deleteError.value = messageFor(failure) }
   finally { deleting.value = false; password.value = '' }
@@ -94,6 +116,10 @@ async function deleteAccount() {
     <h1 id="sport-settings-title">Настройки</h1>
     <section class="surface form-panel form-stack">
       <h2>Напоминания</h2>
+      <p v-if="!supportsPush" class="muted">Уведомления недоступны в этом браузере.</p>
+      <p v-else-if="ready && !pushKey" class="muted">На стенде ещё не настроена доставка уведомлений.</p>
+      <div v-else-if="ready" class="sport-options"><button class="button secondary" :disabled="pushBusy" @click="togglePush">{{ pushOn ? 'Отключить уведомления' : 'Включить уведомления' }}</button></div>
+      <p v-if="pushError" class="error" role="alert">{{ pushError }}</p>
       <p v-if="loading" role="status">Загружаем настройки…</p>
       <form v-if="ready" class="form-stack" @submit.prevent="saveReminder">
         <div class="field-grid">
@@ -129,18 +155,25 @@ async function deleteAccount() {
       <p v-if="pinError" class="error" role="alert">{{ pinError }}</p>
     </section>
     <section class="surface form-panel form-stack"><h2>Политика конфиденциальности</h2>
-      <PrivacyInfo />
+      <PrivacyInfo :api="api" />
       <p v-if="policyVersion" class="muted">Версия политики при согласии — {{ policyVersion }}.</p>
     </section>
     <section class="surface form-panel form-stack">
       <h2>Удаление аккаунта</h2>
-      <p>При удалении аккаунта или отзыве согласия профиль и история самооценок будут удалены с сервера. Восстановить их будет нельзя.</p>
-      <div v-if="!changingAccount" class="sport-options"><button type="button" class="button sport-danger" @click="setAccountAction('delete')">Удалить аккаунт</button><button type="button" class="button secondary" @click="setAccountAction('revoke')">Отозвать согласие</button></div>
+      <p>Удаление аккаунта также отзывает согласие на обработку персональных данных. Профиль и история самооценок будут удалены без возможности восстановления.</p>
+      <p v-if="pending" class="inline-note">Есть неотправленные самооценки. Отправьте их перед выгрузкой. При удалении аккаунта локальные записи тоже будут удалены.</p>
+      <button class="text-button sport-fit" @click="emit('export')">Выгрузить данные в Excel перед удалением</button>
+      <div v-if="!confirmingDeletion" class="sport-options">
+        <button type="button" class="button sport-danger" @click="setDeletionConfirmation(true)">Удалить аккаунт</button>
+      </div>
       <form v-else class="form-stack" @submit.prevent="deleteAccount">
         <label>Пароль аккаунта<input v-model="password" type="password" autocomplete="current-password" required :disabled="deleting" /></label>
-        <label class="check-label"><input v-model="confirmed" type="checkbox" required :disabled="deleting" />Подтверждаю удаление профиля и самооценок</label>
+        <label class="check-label"><input v-model="confirmed" type="checkbox" required :disabled="deleting" />Подтверждаю удаление аккаунта и отзыв согласия</label>
         <p v-if="deleteError" class="error" role="alert">{{ deleteError }}</p>
-        <div class="sport-options"><button type="submit" class="button sport-danger" :disabled="deleting || !confirmed">{{ changingAccount === 'revoke' ? 'Отозвать согласие и удалить аккаунт' : 'Удалить данные и аккаунт' }}</button><button type="button" class="button secondary" :disabled="deleting" @click="setAccountAction('')">Отмена</button></div>
+        <div class="sport-options">
+          <button type="submit" class="button sport-danger" :disabled="deleting || !confirmed">{{ deleting ? 'Удаляем…' : 'Удалить данные и аккаунт' }}</button>
+          <button type="button" class="button secondary" :disabled="deleting" @click="setDeletionConfirmation(false)">Отмена</button>
+        </div>
       </form>
     </section>
   </section>

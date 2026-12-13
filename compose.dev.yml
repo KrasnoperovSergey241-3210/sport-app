@@ -1,0 +1,87 @@
+x-backend: &backend
+  image: sport-backend-dev
+  build:
+    context: ./backend
+    network: ${SPORT_BUILD_NETWORK:-default}
+  environment:
+    DEBUG: "True"
+    SECRET_KEY: sport-app-development-only-fixed-placeholder
+    ALLOWED_HOSTS: localhost,127.0.0.1,api
+    DB_HOST: db
+    DB_PORT: 5432
+    DB_NAME: sport_main
+    DB_USER: sport
+    DB_PASSWORD: sport_dev_password
+    PII_DB_NAME: sport_pii
+    REDIS_URL: redis://redis:6379/0
+    DEV_ECHO_OTP: "True"
+  volumes:
+    - ./backend/apps:/app/apps:ro
+    - ./backend/config:/app/config:ro
+    - ./backend/tests:/app/tests:ro
+    - ./tests/fixtures:/tests/fixtures:ro
+
+x-ready: &ready
+  release:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
+services:
+  redis:
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  release:
+    <<: *backend
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python manage.py migrate --noinput --database=default
+        python manage.py migrate --noinput --database=pii
+        python manage.py import_sports
+  api:
+    <<: *backend
+    depends_on: *ready
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+    ports: ["127.0.0.1:${SPORT_DEV_API_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  worker:
+    <<: *backend
+    depends_on: *ready
+    command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=2"]
+  beat:
+    <<: *backend
+    depends_on: *ready
+    command: ["celery", "-A", "config", "beat", "--loglevel=INFO", "--schedule=/var/lib/sport/beat/schedule"]
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      target: dependencies
+      network: ${SPORT_BUILD_NETWORK:-default}
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--strictPort"]
+    environment:
+      SPORT_API_TARGET: http://api:8000
+    volumes:
+      - ./frontend:/app/frontend:ro
+      - ./tests/fixtures:/app/tests/fixtures:ro
+    ports: ["127.0.0.1:${SPORT_DEV_WEB_PORT:-5173}:5173"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

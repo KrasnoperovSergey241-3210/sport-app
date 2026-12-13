@@ -1,0 +1,21 @@
+{
+  "kerdo": [
+    { "dbp": 49, "pulse": 80, "value": 38.8 },
+    { "dbp": 87, "pulse": 80, "value": -8.8 },
+    { "dbp": 74, "pulse": 64, "value": -15.6 }
+  ],
+  "restq": [
+    {
+      "baseline": 2,
+      "answers": { "1": 0, "19": 3, "27": 2, "36": 2, "46": 6 },
+      "sleep": { "sum": 9, "mean": 2.25 },
+      "totals": { "OS": 2, "OV": 2.06, "SS": 2, "SV": 2, "total_stress": 2, "total_recovery": 2.03, "balance": 0.03 }
+    },
+    {
+      "baseline": 3,
+      "answers": { "1": 6, "22": 4 },
+      "sleep": { "sum": 12, "mean": 3 },
+      "totals": { "OS": 3.04, "OV": 3, "SS": 3, "SV": 3, "total_stress": 3.03, "total_recovery": 3, "balance": -0.03 }
+    }
+  ]
+}

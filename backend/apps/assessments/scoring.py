@@ -18,7 +18,7 @@ def rnd(x: Decimal, q: Decimal) -> Decimal:
 # ---------- 6.1 Индекс Кердо ----------
 def kerdo_index(dbp: int, pulse: int) -> Decimal:
     """ВИ = (1 − ДАД / ЧСС) × 100, один знак после запятой."""
-    return rnd((Decimal(1) - Decimal(dbp) / Decimal(pulse)) * 100, Q1)
+    return round_ratio((pulse - dbp) * 100, pulse, 1)
 
 
 def kerdo_class(value: Decimal, low=-15, high=15) -> str:
@@ -62,6 +62,8 @@ def evaluate(answers: dict, cfg: dict) -> Evaluation:
     for qid in YESNO_FLAG_QUESTIONS:
         if answers.get(answer_key(qid)) is True:
             text = rs[qid]
+            if qid == "3.4":
+                text = text.replace("{sbp}", str(th["sbp_max"])).replace("{dbp}", str(th["dbp_max"]))
             if qid == "3.3":
                 det = [rs["3.3." + d] for d in answers.get("q3_3_detail", [])]
                 if det:
@@ -80,6 +82,12 @@ def evaluate(answers: dict, cfg: dict) -> Evaluation:
 def next_due_days(red_flag: bool, urgent: bool, cfg: dict) -> int:
     r = cfg["reminders"]
     return r["flag_days"] if (red_flag or urgent) else r["normal_days"]
+
+
+def recommendation(text: str, days: int) -> str:
+    rem10, rem100 = days % 10, days % 100
+    word = "день" if rem10 == 1 and rem100 != 11 else "дня" if 2 <= rem10 <= 4 and not 12 <= rem100 <= 14 else "дней"
+    return text.replace("{days}", str(days)).replace("{day_word}", word)
 
 
 # ---------- 6.2 RESTQ-Sport 76 ----------
@@ -116,8 +124,11 @@ RECOVERY_SCALES = [8, 9, 10, 11, 12, 16, 17, 18, 19]
 RESTQ_ITEMS = 77
 
 
-def _mean(values) -> Decimal:
-    return sum(values, Decimal(0)) / Decimal(len(values))
+def round_ratio(numerator: int, denominator: int, decimals: int) -> Decimal:
+    """Округление дроби без промежуточного округления."""
+    scale = 10 ** decimals
+    units = (2 * abs(numerator) * scale + denominator) // (2 * denominator)
+    return Decimal(-units if numerator < 0 else units).scaleb(-decimals)
 
 
 def restq_score(answers: dict) -> dict:
@@ -132,15 +143,18 @@ def restq_score(answers: dict) -> dict:
         sums[no] = sum(a[i] for i in items)
         means[no] = Decimal(sums[no]) / Decimal(4)
 
-    blocks = {b: _mean([means[s] for s in scales]) for b, scales in BLOCKS.items()}
-    stress = _mean([means[s] for s in STRESS_SCALES])
-    recovery = _mean([means[s] for s in RECOVERY_SCALES])
-    balance = recovery - stress
+    blocks = {b: round_ratio(sum(sums[s] for s in scales), 4 * len(scales), 2) for b, scales in BLOCKS.items()}
+    stress_sum = sum(sums[s] for s in STRESS_SCALES)
+    recovery_sum = sum(sums[s] for s in RECOVERY_SCALES)
+    ns, nr = len(STRESS_SCALES), len(RECOVERY_SCALES)
+    stress = round_ratio(stress_sum, 4 * ns, 2)
+    recovery = round_ratio(recovery_sum, 4 * nr, 2)
+    balance = round_ratio(recovery_sum * ns - stress_sum * nr, 4 * ns * nr, 2)
 
     return {
         "scales": {str(no): {"sum": sums[no], "mean": float(rnd(means[no], Q2))} for no in RESTQ_SCALES},
-        "blocks": {b: float(rnd(v, Q2)) for b, v in blocks.items()},
-        "total_stress": float(rnd(stress, Q2)),
-        "total_recovery": float(rnd(recovery, Q2)),
-        "balance": float(rnd(balance, Q2)),
+        "blocks": {b: float(v) for b, v in blocks.items()},
+        "total_stress": float(stress),
+        "total_recovery": float(recovery),
+        "balance": float(balance),
     }

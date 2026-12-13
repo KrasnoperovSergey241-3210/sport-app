@@ -19,6 +19,8 @@ from apps.core.permissions import IsAthlete
 from apps.core.settings_service import get_active_settings
 from apps.core.utils import age_on
 
+from apps.reminders.services import tz_of
+
 from . import services as svc
 from .serializers import (
     ContactSerializer,
@@ -50,8 +52,8 @@ class OtpMixin:
         return Response(data)
 
 
-def _check_registration_age(birth):
-    if age_on(birth, timezone.localdate()) < 18:
+def _check_registration_age(birth, zone="Europe/Moscow"):
+    if age_on(birth, timezone.now().astimezone(tz_of(zone)).date()) < 18:
         raise DomainError(get_active_settings().data["texts"]["age_restriction"], "age_restriction")
 
 
@@ -64,6 +66,8 @@ class RegisterView(PublicView):
     throttle_scope = "auth"
 
     def post(self, request):
+        if not settings.ALLOW_UNVERIFIED_REGISTRATION:
+            raise DomainError("Для регистрации подтвердите контакт одноразовым кодом", "otp_required", 403)
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -82,11 +86,20 @@ class RegisterStartView(OtpMixin, PublicView):
         s.is_valid(raise_exception=True)
         kind, contact = svc.normalize_contact(s.validated_data["contact"])
         birth = s.validated_data["birth_date"]
-        _check_registration_age(birth)
+        zone = s.validated_data["timezone"]
+        _check_registration_age(birth, zone)
+        policy = s.validated_data.get("policy_version")
+        if blocker := svc.registration_blocker():
+            code, detail = blocker
+            raise DomainError(detail, code, 503)
+        if settings.REQUIRE_POLICY_DOCUMENTS and policy != settings.POLICY_VERSION:
+            raise DomainError("Обновите страницу и прочтите действующее согласие", "policy_changed", 409)
+        if policy and policy != settings.POLICY_VERSION:
+            raise DomainError("Версия согласия изменилась. Запросите новый код.", "policy_changed", 409)
         code = None
         ident = svc.find_identity(kind, contact)
         if not ident or not svc.User.objects.filter(code=ident.code).exists():
-            code = svc.issue_otp(kind, contact, "register", {"birth_date": birth.isoformat()})
+            code = svc.issue_otp(kind, contact, "register", {"birth_date": birth.isoformat(), "timezone": zone, "policy_version": policy or settings.POLICY_VERSION})
         # если контакт уже зарегистрирован — отвечаем так же (не раскрываем наличие аккаунта)
         return self.otp_response(code)
 
@@ -102,10 +115,14 @@ class RegisterVerifyView(PublicView):
         kind, contact = svc.normalize_contact(s.validated_data["contact"])
         otp = svc.verify_otp(contact, "register", s.validated_data["code"])
         birth = date.fromisoformat(otp.payload["birth_date"])
-        _check_registration_age(birth)
+        zone = otp.payload.get("timezone", "Europe/Moscow")
+        policy = otp.payload.get("policy_version")
+        if policy != settings.POLICY_VERSION:
+            raise DomainError("Версия согласия изменилась. Запросите новый код.", "policy_changed", 409)
+        _check_registration_age(birth, zone)
         try:
-            user = svc.register_athlete(kind, contact, s.validated_data["password"], birth)
-        except Exception:
+            user = svc.register_athlete(kind, contact, s.validated_data["password"], birth, policy, zone)
+        except DomainError:
             raise ValidationError({"contact": ["Не удалось завершить регистрацию"]})
         return _registration_response(request, user)
 

@@ -21,8 +21,8 @@ export const steps = [
 export const questions: Record<number, { id: string; text: string }[]> = {
   2: [
     { id: '2.2', text: 'Заметили ли вы снижение работоспособности на тренировках?' },
-    { id: '2.3', text: 'Держится ли мышечная боль дольше обычного?' },
-    { id: '2.4', text: 'Чувствуете ли вы усталость, которая сохраняется после отдыха?' },
+    { id: '2.3', text: 'Держится ли мышечная боль дольше 72 часов после занятия?' },
+    { id: '2.4', text: 'Чувствуете ли вы хроническую усталость, которая сохраняется даже после полноценного сна?' },
   ],
   3: [
     { id: '3.1', text: 'Ощущали ли вы перебои в работе сердца?' },
@@ -36,7 +36,7 @@ export const questions: Record<number, { id: string; text: string }[]> = {
     { id: '5.1', text: 'Утренний пульс стал выше обычного?' },
     { id: '5.2', text: 'Ухудшился ли ваш сон?' },
     { id: '5.3', text: 'Изменились ли ваш аппетит или вес?' },
-    { id: '5.4', text: 'Замечали ли вы, что стали хуже переносить жару или холод?' },
+    { id: '5.4', text: 'Были ли у вас повышенная потливость или необъяснимое повышение температуры без признаков инфекции?' },
   ],
   6: [
     { id: '6.1', text: 'Снизилась ли у вас мотивация к тренировкам?' },
@@ -180,4 +180,14 @@ export function submissionAnswers(a: Answers): Record<string, unknown> {
     ? { has_device: true, value: Number(a.hrv.value), metric: a.hrv.metric, conditions: a.hrv.conditions, device: a.hrv.device, date: a.hrv.date || undefined }
     : { has_device: false }
   return result
+}
+
+export function localDay(date: Date, zone?: string) {
+  if (!zone) return dateKey(date)
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date)
+  return ['year', 'month', 'day'].map(name => parts.find(part => part.type === name)?.value).join('-')
+}
+
+export function formatDateTime(value: string, zone?: string) {
+  return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone || undefined }).format(new Date(value))
 }
