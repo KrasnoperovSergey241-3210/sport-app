@@ -4,6 +4,7 @@ import logging
 import re
 import secrets
 import uuid
+from smtplib import SMTPException
 from datetime import timedelta
 
 from django.conf import settings
@@ -20,7 +21,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.core.errors import DomainError
 from apps.pii.models import Identity, OneTimeCode
 
-from .models import Consent, User
+from .models import AccountDeletion, Consent, User
 
 log = logging.getLogger(__name__)
 
@@ -61,9 +62,20 @@ def _hash(contact, purpose, code):
     return hmac.new(settings.SECRET_KEY.encode(), msg, hashlib.sha256).hexdigest()
 
 
+def registration_blocker():
+    if settings.REQUIRE_POLICY_DOCUMENTS and not all((settings.POLICY_URL, settings.CONSENT_URL,
+                                                       settings.PRIVACY_OPERATOR, settings.PRIVACY_CONTACT)):
+        return "policy_unavailable", "Регистрация пока закрыта. Документы для регистрации ещё не опубликованы."
+    if settings.EMAIL_BACKEND == "django.core.mail.backends.smtp.EmailBackend" and not settings.EMAIL_HOST:
+        return "registration_mail_unavailable", "Регистрация пока закрыта. Отправка кодов на почту ещё не настроена."
+    return None
+
+
 def send_code(kind, contact, code):
     text = f"Ваш код подтверждения: {code}. Никому его не сообщайте."
     if kind == "email":
+        if not settings.DEBUG and settings.EMAIL_BACKEND.endswith(("console.EmailBackend", "filebased.EmailBackend")):
+            raise OSError("SMTP backend is required")
         send_mail("Код подтверждения", text, settings.DEFAULT_FROM_EMAIL, [contact])
         return
     if settings.SMS_BACKEND == "console":
@@ -76,6 +88,8 @@ def send_code(kind, contact, code):
 
 def issue_otp(kind, contact, purpose, payload=None):
     """Создать и отправить код. Не чаще раза в OTP_RESEND_SECONDS. Возвращает код (для DEV_ECHO_OTP)."""
+    if kind == "phone" and not settings.DEBUG:
+        raise ValidationError({"contact": ["Для получения кода в веб-версии укажите электронную почту"]})
     now = timezone.now()
     last = OneTimeCode.objects.filter(contact=contact, purpose=purpose).order_by("-created_at").first()
     if last:
@@ -84,14 +98,19 @@ def issue_otp(kind, contact, purpose, payload=None):
             raise Throttled(wait=int(wait) + 1, detail="Код уже отправлен. Повторите запрос позже")
     OneTimeCode.objects.filter(contact=contact, purpose=purpose, used_at__isnull=True).update(used_at=now)
     code = f"{secrets.randbelow(10**6):06d}"
-    OneTimeCode.objects.create(
+    otp = OneTimeCode.objects.create(
         contact=contact,
         purpose=purpose,
         code_hash=_hash(contact, purpose, code),
         payload=payload or {},
         expires_at=now + timedelta(seconds=settings.OTP_TTL_SECONDS),
     )
-    send_code(kind, contact, code)
+    try:
+        send_code(kind, contact, code)
+    except (SMTPException, OSError):
+        otp.delete()
+        log.warning("OTP delivery failed")
+        raise DomainError("Не удалось отправить код. Повторите попытку позже.", "otp_delivery", 503)
     return code
 
 
@@ -122,8 +141,9 @@ def verify_otp(contact, purpose, code) -> OneTimeCode:
 
 # ---------- регистрация / удаление ----------
 @transaction.atomic(using="pii")
-def register_athlete(kind, contact, password, birth_date) -> User:
+def register_athlete(kind, contact, password, birth_date, policy=None, zone="Europe/Moscow") -> User:
     from apps.profiles.models import AthleteProfile
+    from apps.reminders.services import create_schedule
 
     code = uuid.uuid4()
     identity, created = Identity.objects.select_for_update().get_or_create(
@@ -138,20 +158,33 @@ def register_athlete(kind, contact, password, birth_date) -> User:
 
     with transaction.atomic():
         user = User.objects.create_user(username=str(code), password=password, code=code, role=User.Role.ATHLETE)
-        Consent.objects.create(user=user, policy_version=settings.POLICY_VERSION)
+        Consent.objects.create(user=user, policy_version=policy or settings.POLICY_VERSION)
         AthleteProfile.objects.create(user=user, birth_date=birth_date)
+        create_schedule(user, zone)
     return user
 
 
-def delete_account(user: User):
-    """Полное удаление: медицинские данные (каскадом), затем ПДн и одноразовые коды."""
-    code = user.code
-    ident = Identity.objects.filter(code=code).first()
-    contacts = [c for c in ((ident.email, ident.phone) if ident else ()) if c]
+def process_account_deletion(code):
     with transaction.atomic():
-        user.delete()
-    OneTimeCode.objects.filter(contact__in=contacts).delete()
-    Identity.objects.filter(code=code).delete()
+        job = AccountDeletion.objects.select_for_update().filter(code=code).first()
+        if job is None:
+            return
+        with transaction.atomic(using="pii"):
+            ident = Identity.objects.select_for_update().filter(code=code).first()
+            contacts = [c for c in ((ident.email, ident.phone) if ident else ()) if c]
+            OneTimeCode.objects.filter(contact__in=contacts).delete()
+            if ident:
+                ident.delete()
+        User.objects.filter(code=code).delete()
+        job.delete()
+
+
+def delete_account(user: User):
+    """Сначала закрывает доступ. Задание сохраняется при сбое любой из БД."""
+    with transaction.atomic():
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        AccountDeletion.objects.get_or_create(code=user.code)
+    process_account_deletion(user.code)
 
 
 # ---------- вход ----------

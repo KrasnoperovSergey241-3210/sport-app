@@ -1,4 +1,5 @@
 from datetime import timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from decimal import Decimal
 
 from django.utils import timezone
@@ -6,6 +7,7 @@ from rest_framework import serializers
 
 from apps.profiles.models import AthleteProfile
 
+from .context import FORM_VERSION
 from .scoring import RESTQ_ITEMS, YESNO_FLAG_QUESTIONS, answer_key
 
 COMMENT_SECTIONS = (2, 3, 4, 5, 6)
@@ -91,8 +93,8 @@ class AnswersSerializer(serializers.Serializer):
         if a["tolerance"] <= trigger:
             if not a.get("restq"):
                 raise serializers.ValidationError({"restq": ["При оценке 3 балла и ниже нужно заполнить RESTQ-Sport"]})
-        else:
-            a["restq"] = None  # блок 2А не показывается
+        elif a.get("restq"):
+            raise serializers.ValidationError({"restq": ["Эта версия правил не ожидает заполненный RESTQ-Sport"]})
 
         if a["q3_3"]:
             det = list(dict.fromkeys(a.get("q3_3_detail", [])))
@@ -120,6 +122,18 @@ class CompleteSerializer(serializers.Serializer):
     client_uuid = serializers.UUIDField()
     filled_at = serializers.DateTimeField(required=False)  # время завершения на устройстве (офлайн)
     answers = AnswersSerializer()
+    settings_version = serializers.IntegerField(min_value=1, required=False)
+    form_version = serializers.IntegerField(min_value=1, max_value=FORM_VERSION, default=1)
+    profile_context = serializers.CharField(max_length=4096, required=False)
+    draft_revision = serializers.CharField(max_length=64, required=False)
+    timezone = serializers.CharField(max_length=64, required=False)
+
+    def validate_timezone(self, value):
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise serializers.ValidationError("Неизвестный часовой пояс")
+        return value
 
     def validate_filled_at(self, v):
         now = timezone.now()

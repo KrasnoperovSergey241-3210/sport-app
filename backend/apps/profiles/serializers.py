@@ -43,16 +43,16 @@ class ProfileSerializer(serializers.ModelSerializer):
         extra_kwargs = {"sex": {"required": False}, "season_period": {"required": False}, "birth_date": {"required": False}}
 
     def get_age(self, obj):
-        return obj.age()
+        return obj.age(self.context.get("local_today"))
 
     def get_sport_name(self, obj):
         return obj.sport_name()
 
     def get_total_experience(self, obj):
-        return None if obj.start_age_any is None else obj.age() - obj.start_age_any
+        return None if obj.start_age_any is None else obj.age(self.context.get("local_today")) - obj.start_age_any
 
     def get_sport_experience(self, obj):
-        return None if obj.start_age_sport is None else obj.age() - obj.start_age_sport
+        return None if obj.start_age_sport is None else obj.age(self.context.get("local_today")) - obj.start_age_sport
 
     def to_representation(self, obj):
         data = super().to_representation(obj)
@@ -87,7 +87,10 @@ class ProfileSerializer(serializers.ModelSerializer):
             if "sport_custom" in attrs:
                 attrs["sport_custom"] = attrs["sport_custom"].strip()
         # возраст начала занятий
-        age = age_on(cur("birth_date"), timezone.localdate())
+        from apps.reminders.services import get_schedule, tz_of
+
+        zone = tz_of(get_schedule(inst.user).timezone) if inst else timezone.get_current_timezone()
+        age = age_on(cur("birth_date"), self.context.get("local_today") or timezone.now().astimezone(zone).date())
         if age < 18:
             raise serializers.ValidationError({"birth_date": ["Приложение предназначено для спортсменов 18 лет и старше"]})
         a_any, a_sport = cur("start_age_any"), cur("start_age_sport")

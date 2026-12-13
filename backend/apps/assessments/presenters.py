@@ -1,5 +1,5 @@
 """Преобразование записей в JSON для клиента. Тексты берутся из версии настроек, по которой запись обработана."""
-from .scoring import BLOCKS, RECOVERY_SCALES, RESTQ_SCALES
+from .scoring import BLOCKS, RECOVERY_SCALES, RESTQ_SCALES, next_due_days, recommendation
 
 BLOCK_TITLES = {
     "OS": "Общий стресс",
@@ -38,13 +38,20 @@ def restq_dict(res, with_answers=False):
 
 def result_dict(rec):
     """Экран результата (ТЗ п. 5.5): все тексты — с сервера."""
-    t = rec.settings_version.data["texts"]
+    config = rec.settings_version.data
+    t = config["texts"]
+    days = next_due_days(rec.red_flag, rec.urgent, config)
+    limits = config["thresholds"]
     out = {
         "urgent_message": t["urgent"] if rec.urgent else None,
-        "summary": t["flag"] if rec.red_flag else t["ok"],
+        "summary": recommendation(t["flag"] if rec.red_flag else t["ok"], days),
         "reasons_title": t["flag_reasons_title"] if rec.reasons else None,
         "reasons": [r["text"] for r in rec.reasons],
         "blood_pressure": {"sbp": rec.sbp, "dbp": rec.dbp, "pulse": rec.pulse} if rec.bp_measured else None,
+        "blood_pressure_elevated": any(reason["code"] == "bp" for reason in rec.reasons) if rec.bp_measured else None,
+        "blood_pressure_limits": {
+            "sbp_max": limits["sbp_max"], "dbp_max": limits["dbp_max"],
+        } if rec.bp_measured else None,
         "kerdo": None,
         "restq_hints": t["restq_hints"] if rec.restq_filled else None,
         "disclaimer": t["disclaimer"],
@@ -63,6 +70,9 @@ def assessment_dict(rec, full=False):
         "client_uuid": str(rec.client_uuid),
         "filled_at": rec.filled_at,
         "age": rec.age,
+        "local_date": rec.local_date,
+        "filled_timezone": rec.filled_timezone,
+        "form_version": rec.form_version,
         "sport": rec.sport,
         "trainings_per_week": rec.trainings_per_week,
         "hours_per_week": float(rec.hours_per_week),

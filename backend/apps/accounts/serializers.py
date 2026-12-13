@@ -21,6 +21,17 @@ class RegistrationDetailsSerializer(serializers.Serializer):
 
 class RegisterStartSerializer(RegistrationDetailsSerializer):
     contact = serializers.CharField(max_length=254)
+    timezone = serializers.CharField(max_length=64, default="Europe/Moscow")
+    policy_version = serializers.CharField(max_length=20, required=False)
+
+    def validate_timezone(self, value):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise serializers.ValidationError("Неизвестный часовой пояс")
+        return value
 
 
 class RegisterSerializer(RegistrationDetailsSerializer):

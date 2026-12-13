@@ -1,0 +1,39 @@
+{
+    {$CADDY_GLOBAL_OPTIONS}
+}
+
+(tls_auto) {
+}
+
+(tls_ip) {
+    tls {
+        issuer acme {
+            profile shortlived
+        }
+    }
+}
+
+{$SITE_ADDRESS} {
+    import tls_{$CADDY_TLS_MODE:auto}
+    encode gzip zstd
+    header {
+        Referrer-Policy strict-origin-when-cross-origin
+        X-Content-Type-Options nosniff
+        X-Frame-Options DENY
+    }
+    @django path /api/* /admin/* /healthz /readyz
+    handle @django {
+        reverse_proxy {$CADDY_API_UPSTREAM:api:8000}
+    }
+    handle_path /static/* {
+        root * /django-static
+        file_server
+    }
+    handle {
+        root * /srv
+        @shell path / /index.html /sw.js /manifest.webmanifest
+        header @shell Cache-Control "no-cache"
+        try_files {path} /index.html
+        file_server
+    }
+}

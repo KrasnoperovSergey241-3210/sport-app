@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import type { SportApiClient } from './api/client'
 import type { PublicSettings } from './lib/session'
 import { frequencyLabels, restqContent } from './lib/restq'
 import content from './data/help-content.json'
 import guide from './assets/measurement-guide.png'
 import PrivacyInfo from './PrivacyInfo.vue'
 
-defineProps<{ settings: PublicSettings | null }>()
+defineProps<{ settings: PublicSettings | null; api?: SportApiClient }>()
 </script>
 
 <template>
@@ -16,8 +17,10 @@ defineProps<{ settings: PublicSettings | null }>()
     </section>
     <section class="surface form-panel form-stack" id="measurement-guide">
       <h2>Как измерить давление и пульс</h2>
-      <a :href="guide" target="_blank" rel="noopener noreferrer" class="sport-guide"><img :src="guide" loading="lazy" width="2000" height="2886" alt="Рисунок 1. Как измерить артериальное давление и пульс в покое" /></a>
-      <a class="text-button sport-link" :href="guide" target="_blank" rel="noopener noreferrer">Открыть рисунок в полном размере</a>
+      <details class="sport-details"><summary>Рисунок с правилами измерения</summary>
+        <a :href="guide" target="_blank" rel="noopener noreferrer" class="sport-guide"><img :src="guide" loading="lazy" width="2000" height="2886" alt="Рисунок 1. Как измерить артериальное давление и пульс в покое" /></a>
+        <a class="text-button sport-link" :href="guide" target="_blank" rel="noopener noreferrer">Открыть рисунок в полном размере</a>
+      </details>
       <details class="sport-details"><summary>Текст инструкции</summary>
         <h3>Артериальное давление</h3>
         <ol>
@@ -31,12 +34,16 @@ defineProps<{ settings: PublicSettings | null }>()
       </details>
     </section>
     <section class="surface form-panel form-stack"><h2>Признаки перетренированности</h2>
-      <dl class="sport-data-list"><div v-for="sign in content.signs" :key="sign.number"><dt>{{ sign.title }}</dt><dd>{{ sign.text }}</dd></div></dl>
+      <div class="form-stack">
+        <details v-for="sign in content.signs" :key="sign.number" class="sport-details"><summary>{{ sign.title }}</summary><p>{{ sign.text }}</p></details>
+      </div>
     </section>
     <section v-if="restqContent" class="surface form-panel form-stack"><h2>Инструкция к RESTQ-Sport</h2>
-      <p class="sport-instruction">{{ restqContent.instruction }}</p>
-      <ol class="sport-frequency" start="0"><li v-for="(label, value) in frequencyLabels" :key="value">{{ value }} · {{ label }}</li></ol>
+      <details class="sport-details"><summary>Как отвечать на утверждения</summary>
+        <p class="sport-instruction">{{ restqContent.instruction }}</p>
+        <ol class="sport-frequency" start="0"><li v-for="(label, value) in frequencyLabels" :key="value">{{ value }} · {{ label }}</li></ol>
+      </details>
     </section>
-    <section class="surface form-panel form-stack"><h2>Политика конфиденциальности</h2><PrivacyInfo /></section>
+    <section class="surface form-panel form-stack"><h2>Политика конфиденциальности</h2><PrivacyInfo :api="api" /></section>
   </section>
 </template>

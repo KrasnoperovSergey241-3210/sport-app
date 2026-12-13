@@ -74,6 +74,7 @@ it('История — граница календарного месяца, ф�
 it('Сценарий 17 — 4 листа, полные строки, числа и даты, ФИО по выбору, фильтр периода', async () => {
   const all = { from: '', to: '' }
   const sheets = exportSheets(exportData, false, all)
+  assert.ok((sheets[1].columns?.[1].width ?? 0) >= 20)
   assert.deepEqual(sheets.map(sheet => sheet.sheet), sheetNames)
   assert.equal(sheets[1].data.length, exportData.assessments.length + 1)
   assert.equal(sheets[2].data[0].length, 3 + 77 + 2 * 19 + 4 + 3)

@@ -49,3 +49,10 @@ class Consent(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="consents")
     policy_version = models.CharField(max_length=20)
     given_at = models.DateTimeField(default=timezone.now)
+
+
+class AccountDeletion(models.Model):
+    """Задание на удаление содержимого обеих БД. Содержит только внутренний код."""
+
+    code = models.UUIDField(primary_key=True)
+    created_at = models.DateTimeField(auto_now_add=True)

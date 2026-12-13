@@ -3,7 +3,8 @@ import { computed } from 'vue'
 import { formatDate, seasons } from './lib/forms'
 import { chartDate, chartDay, numberFormat, type SeasonBand, type Series } from './lib/history'
 
-const props = defineProps<{ series: Series[]; season: SeasonBand[]; start: number; end: number; bounds?: [number, number]; label: string }>()
+const props = defineProps<{ series: Series[]; season: SeasonBand[]; start: number; end: number; bounds?: [number, number]; label: string; interactive?: boolean }>()
+const emit = defineEmits<{ open: [id: string] }>()
 const colors = ['var(--sport-series-1)', 'var(--sport-series-2)', 'var(--sport-series-3)']
 const ordered = computed(() => props.series.map((series) => ({
   ...series,
@@ -27,7 +28,7 @@ const days = computed(() => [...new Set([props.start, Math.round((props.start + 
 
 <template>
   <div v-if="ordered.length" class="sport-history-chart">
-    <svg :viewBox="`0 0 ${width} ${height}`" role="img" :aria-label="label">
+    <svg :viewBox="`0 0 ${width} ${height}`" :role="interactive ? 'group' : 'img'" :aria-label="label">
       <rect v-for="band in season" :key="band.start" :x="x(band.start)" y="13" :width="x(band.end) - x(band.start)" :height="height - 43" :class="`sport-season-${band.season}`" />
       <g v-for="tick in ticks" :key="tick">
         <line x1="46" :x2="width - 17" :y1="y(tick)" :y2="y(tick)" class="sport-grid-line" />
@@ -35,7 +36,11 @@ const days = computed(() => [...new Set([props.start, Math.round((props.start + 
       </g>
       <g v-for="(row, index) in ordered" :key="row.key" :style="{ color: colors[index % colors.length] }">
         <polyline :points="row.points.map(point => `${x(chartDay(point.date))},${y(point.value)}`).join(' ')" fill="none" stroke="currentColor" stroke-width="2.5" :stroke-dasharray="index === 1 ? '6 3' : index === 2 ? '2 3' : undefined" />
-        <circle v-for="point in row.points" :key="point.id" :cx="x(chartDay(point.date))" :cy="y(point.value)" r="3" fill="currentColor"><title>{{ row.title }} · {{ formatDate(point.date, point.date.length > 10) }} · {{ numberFormat.format(point.value) }}</title></circle>
+        <circle v-for="point in row.points" :key="point.id" :cx="x(chartDay(point.date))" :cy="y(point.value)" r="4" fill="currentColor" :class="{ 'history-point': interactive }"
+          :role="interactive ? 'button' : undefined" :tabindex="interactive ? 0 : undefined"
+          :aria-label="interactive ? `Открыть запись. ${row.title}, ${formatDate(point.date)}, ${numberFormat.format(point.value)}` : undefined"
+          @click="interactive && emit('open', point.id)" @keydown.enter.prevent="interactive && emit('open', point.id)"
+          @keydown.space.prevent="interactive && emit('open', point.id)"><title>{{ row.title }} · {{ formatDate(point.date, point.date.length > 10) }} · {{ numberFormat.format(point.value) }}</title></circle>
       </g>
       <text v-for="(day, index) in days" :key="day" :x="x(day)" :y="height - 8" :text-anchor="index === 0 ? 'start' : index === days.length - 1 ? 'end' : 'middle'">{{ formatDate(chartDate(day)) }}</text>
     </svg>

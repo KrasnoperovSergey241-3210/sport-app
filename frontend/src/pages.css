@@ -24,21 +24,21 @@
 .sport-privacy { display: grid; gap: 6px; }
 .sport-privacy p { overflow-wrap: anywhere; }
 .sport-restq { padding: clamp(9px, 2vw, 20px); border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-subtle); }
-.sport-restq h3 { font-size: 1.22rem; scroll-margin-top: 11rem; }
+.sport-restq h3 { font-size: 1.22rem; }
 .sport-restq legend { line-height: 1.45; }
 .sport-restq .rating-row { gap: clamp(2px, 1vw, 8px); }
 .sport-restq .rating-row .option { min-width: 0; }
 .sport-restq .rating-row .option span { min-height: 44px; padding-inline: 0; }
 .sport-rating + .sport-rating { border-top: 1px solid var(--sport-border); padding-top: 8px; }
 .sport-frequency { display: flex; flex-wrap: wrap; gap: 4px 13px; padding: 0; margin: 0; font-size: .86rem; list-style: none; }
-.sport-chart-block { display: grid; gap: 8px; }
-.sport-chart-block h3 { display: flex; justify-content: space-between; gap: 8px; font-size: 1.02rem; }
+.sport-restq-blocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sport-chart-block { display: grid; align-content: start; gap: 12px; min-width: 0; border: 1px solid var(--sport-border); border-radius: 12px; padding: 14px; }
+.sport-chart-block h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 1.02rem; }
+.sport-chart-block h3 span, .sport-bars strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sport-bars, .sport-entry-list, .sport-legend { padding: 0; margin: 0; list-style: none; }
-.sport-bars { display: grid; gap: 7px; }
-.sport-bars li, .sport-bar-axis { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(42px, 2fr) 3.5ch; align-items: center; gap: 8px; font-size: .9rem; overflow-wrap: anywhere; }
-.sport-bar-axis { color: var(--muted); }
-.sport-bar-axis > :nth-child(2) { display: flex; justify-content: space-between; }
-.sport-bar { border-radius: 8px; height: 12px; background: var(--sport-subtle); border: 1px solid var(--sport-border); overflow: hidden; }
+.sport-bars { display: grid; gap: 10px; }
+.sport-bars li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; align-items: baseline; gap: 3px 8px; font-size: .9rem; overflow-wrap: anywhere; }
+.sport-bar { grid-column: 1 / -1; border-radius: 8px; height: 8px; background: var(--sport-subtle); border: 1px solid var(--sport-border); overflow: hidden; }
 .sport-bar div { height: 100%; background: var(--sport-series-3); }
 [data-kind='recovery'] .sport-bar div { background: var(--sport-series-2); }
 .sport-metrics, .sport-data-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 10px; margin: 0; }
@@ -46,9 +46,13 @@
 .sport-metrics dt, .sport-data-list dt { font-weight: 650; }
 .sport-metrics dd, .sport-data-list dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .sport-metrics dd { font-size: 1.45rem; font-weight: 750; }
+.sport-answer-list { margin: 0; }
+.sport-answer-list div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: baseline; gap: 6px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+.sport-answer-list dd { margin: 0; font-weight: 650; }
+.sport-answer-list dt, .sport-answer-list dd { overflow-wrap: anywhere; }
 .sport-details { border: 1px solid var(--sport-border); border-radius: 9px; padding: 9px 10px; }
 .sport-details summary { font-weight: 650; cursor: pointer; min-height: 32px; }
-.sport-details[open] > :is(h3, p, .sport-data-list, .sport-table-wrap) { margin-top: 10px; }
+.sport-details[open] > :is(h3, p, .sport-data-list, .sport-answer-list, .sport-table-wrap) { margin-top: 10px; }
 .sport-details li + li { margin-top: 5px; }
 .sport-history-chart svg { display: block; width: 100%; height: auto; }
 .sport-history-chart svg text { fill: currentColor; font: 14px system-ui, sans-serif; }
@@ -66,7 +70,7 @@
 .sport-entry-list button { display: grid; width: 100%; gap: 5px; text-align: left; border: 1px solid var(--sport-border); background: var(--sport-subtle); padding: 10px 12px; border-radius: 9px; }
 .sport-entry-list button:hover { border-color: var(--sport-focus); }
 .sport-record-status { display: inline-flex; gap: 7px; align-items: center; font-weight: 650; }
-.sport-record-status::before { content: ''; width: .68em; height: .68em; border-radius: 50%; background: var(--sport-series-2); }
+.sport-record-status::before { content: ''; flex: 0 0 .68em; width: .68em; height: .68em; border-radius: 50%; background: var(--sport-series-2); }
 .sport-record-status[data-status='attention']::before { background: var(--sport-series-3); }
 .sport-record-status[data-status='urgent']::before { background: var(--sport-danger); }
 .sport-table-wrap { max-width: 100%; overflow-x: auto; }
@@ -112,7 +116,7 @@
 :root[data-sport-theme='dark'] :is(.chart-axis, .chart svg text) { fill: var(--ink); }
 :root[data-sport-theme='dark'] :is(.topbar, .question-row) { border-color: var(--line); }
 :root[data-sport-theme='dark'] .error { color: #ffe4ed; background: #491d32; border-color: #9f5873; }
-:root[data-sport-theme='dark'] :is(.help-tip summary, .optional) { color: var(--muted); }
+:root[data-sport-theme='dark'] .optional { color: var(--muted); }
 :root[data-sport-theme='dark'] .urgent-banner { background: #491d32; color: #ffe4ed; }
 :root[data-sport-theme='dark'] .urgent-banner p { color: #ffe4ed; }
 :root[data-sport-contrast], :root[data-sport-theme='light'] {
@@ -153,7 +157,10 @@
   :root .sidebar nav .nav-item { flex-direction: column; min-height: 46px; gap: 2px; padding: 4px 2px; font-size: .73rem; }
   :root .sidebar-bottom .nav-item { font-size: .75rem; }
   .sport-history-chart svg text { font-size: 16px; }
-  .sport-bars li, .sport-bar-axis { grid-template-columns: minmax(0, 1.5fr) minmax(35px, 1fr) 3.5ch; }
+  .sport-answer-list div { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .sport-restq-blocks { grid-template-columns: minmax(0, 1fr); }
 }
 
 .sport-page, .sport-page .form-stack, .sport-page .sport-privacy { grid-template-columns: minmax(0, 1fr); }
@@ -172,4 +179,35 @@
   :root[data-sport-large] .sidebar nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   :root[data-sport-large] .sidebar nav .nav-item { flex-direction: row; gap: 5px; }
   .sport-page .form-panel h2 { font-size: 1.12rem; }
+}
+
+.history-point { cursor: pointer; }
+.history-point:hover, .history-point:focus-visible { r: 7px; stroke: var(--sport-border); stroke-width: 2; }
+
+.assessment-layout { max-width: 1120px; }
+.wizard-panel :is(h2, h3, .restq-batch, .wizard-restq, .wizard-validation, fieldset) { scroll-margin-block: 1.5rem; }
+.restq-batch { margin: 0; font-size: 1.04rem; }
+.wizard-validation:focus { outline: none; }
+.measurement-fields label { min-width: 0; }
+.measurement-fields input { font-variant-numeric: tabular-nums; }
+.measurements { display: grid; gap: 10px; min-width: 0; }
+.measurement-panel { display: grid; gap: 9px; border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-surface); padding: clamp(12px, 2.4vw, 20px); }
+.measurement-heading { display: flex; align-items: center; gap: 9px; }
+.measurement-heading h3 { font-size: clamp(1rem, 2vw, 1.24rem); }
+.measurement-heading svg, .measurement-above dd { color: var(--sport-series-3); }
+.measurement-attention { border-inline-start: 4px solid var(--sport-series-3); }
+.measurement-preview .measurement-index { background: var(--sport-subtle); }
+.measurement-index p, .measurement-attention p { font-size: .92rem; }
+.measurement-index-value { color: var(--purple-dark); font-weight: 750; font-variant-numeric: tabular-nums; }
+.measurement-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 9px; margin: 0; }
+.measurement-values div { min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--sport-subtle); }
+.measurement-values .measurement-above { border-color: var(--sport-series-3); }
+.measurement-values dt { color: var(--muted); font-size: .8rem; }
+.measurement-values dd { margin: 4px 0 0; font-size: 1.28rem; font-weight: 750; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.measurement-values dd span { font-size: .79rem; font-weight: 500; }
+@media (max-width: 720px) {
+  .wizard-panel :is(h2, h3, .restq-batch, .wizard-restq, .wizard-validation, fieldset) {
+    scroll-margin-block-start: 5rem;
+    scroll-margin-block-end: 5rem;
+  }
 }

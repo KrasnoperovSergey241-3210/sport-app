@@ -6,7 +6,7 @@ import ProfileForm from './ProfileForm.vue'
 import Questionnaire from './Questionnaire.vue'
 import TrendChart from './TrendChart.vue'
 import AssessmentResult from './AssessmentResult.vue'
-import { formatDate, needsRestq, profileIdentity, seasons, submissionAnswers, type Answers } from './lib/forms'
+import { formatDate, formatDateTime, needsRestq, profileIdentity, seasons, submissionAnswers, type Answers, type Season } from './lib/forms'
 import { localResult, messageFor, useSession, type Result } from './lib/session'
 import type { ProfilePayload } from './api/client'
 import RestqForm from './RestqForm.vue'
@@ -23,7 +23,7 @@ import { usePin } from './lib/pin'
 const pages = ['welcome', 'register', 'login', 'home', 'profile', 'assessment', 'result', 'history', 'export', 'help', 'settings'] as const
 type Page = typeof pages[number]
 const session = useSession()
-const { api, user, profile, home, sports, settings, draft, pending, lastResult, online, status, syncError, accountReady } = session
+const { api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, online, status, syncError, accountReady } = session
 const signedIn = computed(() => Boolean(user.value))
 const appearance = useAppearance()
 const pin = usePin(user)
@@ -35,6 +35,11 @@ const result = ref<Result | null>(null)
 const preliminary = ref(false)
 const main = ref<HTMLElement>()
 const showLogout = ref(false)
+const confirmDiscard = ref(false)
+const exportReturn = ref<'history' | 'settings'>('history')
+const viewedPending = computed(() => queue.value.find(row => row.request.client_uuid === (result.value || lastResult.value)?.client_uuid))
+const mobilePages = ['home', 'history', 'profile', 'help']
+
 const effectivePage = computed<Page>(() => {
   if (!signedIn.value && !['welcome', 'login', 'register', 'help'].includes(page.value)) return 'welcome'
   if (signedIn.value && ['welcome', 'login', 'register'].includes(page.value)) return 'home'
@@ -49,7 +54,33 @@ const avatarInitials = computed(() => profileIdentity(
   profile.value.first_name?.trim() || home.value?.first_name,
   profile.value.last_name,
 ).initials)
+const assessmentLabel = computed(() => {
+  if (!profile.value.is_complete) return 'Заполнить профиль'
+  return draft.value ? 'Продолжить самооценку' : 'Пройти самооценку'
+})
 const latest = computed(() => home.value?.last_assessment)
+const reasonsOpen = ref(false)
+const reasonsButton = ref<HTMLButtonElement>()
+const reasonsHeading = ref<HTMLElement>()
+watch(() => latest.value?.id, () => { reasonsOpen.value = false })
+
+async function toggleReasons() {
+  reasonsOpen.value = !reasonsOpen.value
+  if (!reasonsOpen.value) return
+  await nextTick()
+  const heading = reasonsHeading.value
+  if (!heading) return
+  heading.focus({ preventScroll: true })
+  const { top, bottom } = heading.getBoundingClientRect()
+  if (top < 80 || bottom > window.innerHeight - 80) heading.scrollIntoView({ block: 'start' })
+}
+
+async function closeReasons() {
+  reasonsOpen.value = false
+  await nextTick()
+  reasonsButton.value?.focus()
+}
+
 const navItems = [
   { id: 'home', label: 'Главная', icon: 'home' },
   { id: 'assessment', label: 'Самооценка', icon: 'clipboard' },
@@ -65,14 +96,68 @@ function go(next: Page) {
   const hash = `#${next}`
   if (location.hash !== hash) history.pushState(null, '', hash)
   error.value = ''
+  confirmDiscard.value = false
 }
 
 window.addEventListener('popstate', () => { page.value = pageFromHash() || (signedIn.value ? 'home' : 'welcome'); error.value = '' })
-watch(effectivePage, async () => { await nextTick(); main.value?.focus(); window.scrollTo(0, 0) })
+watch(effectivePage, async () => {
+  await nextTick()
+  main.value?.focus({ preventScroll: true })
+  window.scrollTo({ top: 0 })
+})
 watch(user, (current, previous) => {
   if (!current && previous) { result.value = null; preliminary.value = false; go('login') }
 })
-watch(lastResult, (current) => { if (current && !preliminary.value) result.value = current })
+watch(lastResult, current => {
+  if (current && !preliminary.value && (!result.value || result.value.client_uuid === current.client_uuid)) result.value = current
+})
+
+async function setSeason(event: Event) {
+  try {
+    await api.setSeasonPeriod((event.target as HTMLSelectElement).value as Season)
+    await session.refreshHome()
+  } catch (failure) { error.value = messageFor(failure) }
+}
+
+function openExport(from: typeof exportReturn.value) {
+  exportReturn.value = from
+  go('export')
+}
+
+function recoverPending() {
+  const value = viewedPending.value
+  if (value && session.copyPending(value.request.client_uuid)) go('assessment')
+}
+
+async function discardViewedPending() {
+  if (!viewedPending.value) return
+  try {
+    await session.discardPending(viewedPending.value.request.client_uuid)
+    confirmDiscard.value = false
+    result.value = null
+    go('home')
+  } catch (failure) { error.value = messageFor(failure) }
+}
+
+function downloadPending() {
+  if (!viewedPending.value) return
+  const blob = new Blob([JSON.stringify(viewedPending.value.request, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = 'Самооценка-не-отправлена.json'
+  anchor.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function showQueued(uid: string) {
+  const entry = queue.value.find(row => row.request.client_uuid === uid)
+  if (!entry) return
+  preliminary.value = false
+  result.value = entry.result
+  go('result')
+}
+
 
 async function authenticated(code: string) {
   busy.value = true
@@ -91,12 +176,6 @@ async function saveProfile(data: ProfilePayload) {
 }
 
 async function openAssessment() {
-  if (pending.value) {
-    if (session.resumePending()) { result.value = null; preliminary.value = false; go('assessment'); return }
-    if (lastResult.value) { result.value = lastResult.value; preliminary.value = false; go('result'); return }
-    error.value = 'Запись ждёт отправки на сервер.'
-    return
-  }
   if (!profile.value.is_complete) { go('profile'); return }
   if (!settings.value && online.value) {
     busy.value = true
@@ -110,7 +189,7 @@ async function openAssessment() {
 }
 
 async function finish(answers: Answers) {
-  const cfg = settings.value
+  const cfg = activeSettings.value
   if (!cfg || busy.value) return
   error.value = ''
   const payload = submissionAnswers(answers)
@@ -183,7 +262,7 @@ async function exit() {
         <section v-if="effectivePage === 'welcome'" key="welcome" class="public-hero hero">
           <div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Дневник спортсмена</span><h1>Самоконтроль<br />спортсмена</h1><p>Оценивайте самочувствие, следите за переносимостью нагрузки и замечайте изменения на протяжении сезона.</p><button class="button light" @click="go('register')">Создать аккаунт</button><p class="age-note">Для спортсменов от 18 лет</p></div>
         </section>
-        <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" />
+        <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" :api="api" />
         <AuthForm v-else :key="effectivePage" :api="api" :registration="effectivePage === 'register'" @authenticated="authenticated" />
       </Transition>
     </main>
@@ -197,42 +276,134 @@ async function exit() {
         <button class="nav-item" :disabled="busy" @click="exit"><Icon name="logOut" :size="19" /><span>Выйти</span></button>
       </div>
     </aside>
+    <nav class="mobile-nav" aria-label="Навигация на телефоне">
+      <button v-for="item in navItems.filter(item => mobilePages.includes(item.id))" :key="item.id" class="nav-item"
+        :class="{ active: effectivePage === item.id }" :aria-current="effectivePage === item.id ? 'page' : undefined"
+        :disabled="busy" @click="go(item.id)">
+        <Icon :name="item.icon" :size="19" /><span>{{ item.id === 'profile' ? 'Профиль' : item.label }}</span>
+      </button>
+    </nav>
     <main ref="main" tabindex="-1" class="workspace">
       <header class="topbar">
+        <button class="text-button mobile-settings" @click="go('settings')">Настройки</button>
         <span class="top-date"><Icon name="calendar" :size="17" />{{ dateLabel }}</span>
         <button class="avatar" aria-label="Мой профиль" :disabled="busy" @click="go('profile')">
           <span v-if="avatarInitials" aria-hidden="true">{{ avatarInitials }}</span>
           <Icon v-else name="user" :size="18" />
         </button>
       </header>
-      <div v-if="!online" class="inline-note status-note" role="status"><Icon name="wifiOff" /> Офлайн. Данные самооценки сохраняются в этой вкладке.</div>
-      <div v-if="pending && online" class="inline-note status-note" role="status"><Icon name="sync" /><span>{{ syncError || 'Запись ожидает отправки.' }}</span><button class="text-button" @click="session.synchronize">Повторить</button><button v-if="syncError" class="text-button" @click="openAssessment">Открыть анкету</button></div>
-      <div v-if="!accountReady" class="surface form-panel"><p role="status">{{ syncError || 'Загружаем профиль…' }}</p><button v-if="syncError && online" class="button secondary" @click="session.loadAccount">Повторить</button></div>
+      <div v-if="!online" class="inline-note status-note" role="status"><Icon name="wifiOff" /> Офлайн. Сохранённые ответы будут отправлены при подключении и входе в аккаунт.</div>
+      <div v-if="online && !session.authenticated.value" class="inline-note status-note" role="status">
+        Войдите в аккаунт, чтобы отправить сохранённые ответы.
+        <button class="text-button" @click="session.logout()">Перейти ко входу</button>
+      </div>
+      <section v-if="pending" class="inline-note status-note" aria-label="Очередь самооценок">
+        <div><p role="status">{{ syncError || `Ожидают отправки: ${queue.length}` }}</p>
+          <button v-for="row in queue" :key="row.request.client_uuid" class="text-button" @click="showQueued(row.request.client_uuid)">
+            {{ formatDateTime(row.result.filled_at) }} · {{ session.queueErrors.value[row.request.client_uuid] ? 'Ошибка отправки' : 'Ожидает отправки' }}
+          </button>
+          <button v-if="online && session.authenticated.value" class="text-button" @click="session.synchronize">Повторить отправку</button>
+          <div v-if="viewedPending && session.queueErrors.value[viewedPending.request.client_uuid]" class="form-stack">
+            <p>{{ session.queueErrors.value[viewedPending.request.client_uuid] }}</p>
+            <p>Копия содержит сведения о здоровье. При переносе в черновик проверьте ответы перед отправкой.</p>
+            <button class="text-button" @click="downloadPending">Скачать копию ответов</button>
+            <button class="text-button" @click="recoverPending">Перенести ответы в новый черновик</button>
+            <button v-if="!confirmDiscard" class="text-button" @click="confirmDiscard = true">Удалить из очереди</button>
+            <div v-else class="sport-options"><button class="button secondary" @click="confirmDiscard = false">Оставить</button>
+              <button class="button sport-danger" @click="discardViewedPending">Подтвердить удаление ответов с устройства</button></div>
+          </div>
+        </div>
+      </section>
+      <div v-if="!accountReady" class="surface form-panel"><p role="status">{{ syncError || 'Загружаем профиль…' }}</p><button v-if="online && session.authenticated.value" class="button secondary" @click="session.refreshHome">Повторить</button></div>
       <Transition v-else name="page" mode="out-in">
         <section v-if="effectivePage === 'home'" key="home" class="dashboard">
           <div class="dashboard-heading"><h1>{{ profile.first_name || home?.first_name ? `Привет, ${profile.first_name || home?.first_name}!` : 'Самоконтроль спортсмена' }}</h1><p>Ваше самочувствие и тренировочный сезон</p></div>
-          <section class="hero dashboard-hero"><div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Самоконтроль</span><h2>{{ draft ? 'Продолжите самооценку' : 'Проверьте своё самочувствие' }}</h2><p>Ответьте на вопросы о тренировках, восстановлении и самочувствии.</p><button class="button light" :disabled="busy" @click="openAssessment"><Icon name="clipboard" :size="18" />{{ pending ? 'Посмотреть результат' : !profile.is_complete ? 'Заполнить профиль' : draft ? 'Продолжить самооценку' : 'Начать самооценку' }}</button></div></section>
+          <section class="hero dashboard-hero"><div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Самоконтроль</span><h2>{{ draft ? 'Продолжите самооценку' : 'Проверьте своё самочувствие' }}</h2><p>Ответьте на вопросы о тренировках, восстановлении и самочувствии.</p><button class="button light" :disabled="busy" @click="openAssessment"><Icon name="clipboard" :size="18" />{{ assessmentLabel }}</button></div></section>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <div class="metric-grid">
-            <article class="surface metric"><span class="icon-tile purple"><Icon name="flag" :size="20" /></span><div><p>Период сезона</p><h2>{{ season ? seasons[season] : 'Не выбран' }}</h2></div><button class="text-button" @click="go('profile')">Изменить период</button></article>
-            <article class="surface metric"><span class="icon-tile mint"><Icon name="clipboard" :size="20" /></span><div><p>Последняя самооценка</p><h2>{{ latest ? formatDate(latest.filled_at) : 'Записей пока нет' }}</h2></div><button v-if="latest" class="text-button" :disabled="busy" @click="openResult">Посмотреть результат</button></article>
-            <article class="surface metric"><span class="icon-tile peach"><Icon name="calendar" :size="20" /></span><div><p>Следующая самооценка</p><h2>{{ home?.next_assessment ? formatDate(home.next_assessment.date) : 'Дата появится позже' }}</h2></div><span v-if="home?.next_assessment" class="due-tag" :class="{ overdue: home.next_assessment.overdue }">{{ home.next_assessment.overdue ? 'Срок прошёл' : home.next_assessment.days_left === 0 ? 'Сегодня' : `Осталось дней: ${home.next_assessment.days_left}` }}</span></article>
+          <div v-if="session.otherDrafts.value.length" class="sport-options">
+            <button v-for="other in session.otherDrafts.value" :key="other.client_uuid" class="button secondary"
+              @click="session.selectDraft(other.client_uuid); openAssessment()">Черновик от {{ formatDateTime(other.started_at) }}</button>
           </div>
+          <div class="dashboard-overview">
+            <div class="metric-grid">
+              <article class="surface metric metric-latest" aria-labelledby="latest-assessment">
+                <header class="metric-header">
+                  <span class="icon-tile" :class="latest?.red_flag ? 'peach' : 'mint'"><Icon name="clipboard" :size="19" /></span>
+                  <h2 class="metric-label" id="latest-assessment">Последняя самооценка</h2>
+                </header>
+                <div class="metric-body">
+                  <p class="metric-value">{{ latest ? formatDate(latest.filled_at) : 'Записей пока нет' }}</p>
+                  <p v-if="latest" class="sport-record-status" :data-status="latest.urgent ? 'urgent' : latest.red_flag ? 'attention' : 'normal'">
+                    {{ latest.urgent ? 'Требуется срочная помощь' : latest.red_flag ? 'Рекомендовано обратиться к врачу' : 'По ответам тревожных признаков не выявлено' }}
+                  </p>
+                </div>
+                <div v-if="latest" class="metric-actions">
+                  <button class="text-button metric-action" :disabled="busy" @click="openResult">Посмотреть результат</button>
+                  <button v-if="latest.reasons?.length" ref="reasonsButton" class="text-button metric-action metric-toggle"
+                    :aria-expanded="reasonsOpen" aria-controls="assessment-reasons" @click="toggleReasons">
+                    Причины ({{ latest.reasons.length }})<Icon name="chevron" :size="15" />
+                  </button>
+                </div>
+              </article>
+              <article class="surface metric" aria-labelledby="next-assessment">
+                <header class="metric-header">
+                  <span class="icon-tile peach"><Icon name="calendar" :size="19" /></span>
+                  <h2 class="metric-label" id="next-assessment">Следующая самооценка</h2>
+                </header>
+                <div class="metric-body">
+                  <p class="metric-value">{{ home?.next_assessment ? formatDate(home.next_assessment.date) : 'После первой записи' }}</p>
+                  <span v-if="home?.next_assessment" class="due-tag" :class="{ overdue: home.next_assessment.overdue }">
+                    {{ home.next_assessment.overdue ? 'Срок прошёл' : home.next_assessment.days_left === 0 ? 'Сегодня' : `Осталось дней: ${home.next_assessment.days_left}` }}
+                  </span>
+                  <p v-if="home?.next_assessment && home.next_assessment.days_left > 0" class="metric-note">Самооценку можно пройти в любой день.</p>
+                </div>
+              </article>
+              <article class="surface metric" aria-labelledby="season-label">
+                <header class="metric-header">
+                  <span class="icon-tile purple"><Icon name="flag" :size="19" /></span>
+                  <h2 class="metric-label" id="season-label">Период сезона</h2>
+                </header>
+                <div class="metric-body">
+                  <select aria-label="Изменить период сезона" :value="season || ''" :disabled="!online || !session.authenticated.value" @change="setSeason">
+                    <option disabled value="">Выбрать период</option>
+                    <option v-for="(label, value) in seasons" :key="value" :value="value">{{ label }}</option>
+                  </select>
+                </div>
+              </article>
+            </div>
+            <section v-if="latest?.reasons?.length" v-show="reasonsOpen" class="surface metric-reasons"
+              id="assessment-reasons" aria-labelledby="assessment-reasons-title" @keydown.esc="closeReasons">
+              <header class="metric-reasons-header">
+                <h2 ref="reasonsHeading" id="assessment-reasons-title" tabindex="-1">Что повлияло на результат</h2>
+                <button class="button secondary metric-reasons-close" aria-label="Свернуть причины" @click="closeReasons">
+                  <Icon name="x" :size="19" />
+                </button>
+              </header>
+              <ul><li v-for="reason in latest.reasons" :key="reason">{{ reason }}</li></ul>
+            </section>
+          </div>
+          <nav class="dashboard-links" aria-label="Быстрые действия">
+            <a class="button secondary" href="#history" @click.prevent="go('history')">История</a>
+            <a class="button secondary" href="#export" @click.prevent="openExport('history')">Выгрузить в Excel</a>
+            <a class="button secondary" href="#help" @click.prevent="go('help')">Как измерить давление и пульс</a>
+            <a class="button secondary" href="#settings" @click.prevent="go('settings')">Настройки</a>
+          </nav>
           <TrendChart :entries="home?.tolerance_6m || []" />
         </section>
-        <ProfileForm v-else-if="effectivePage === 'profile'" key="profile" :profile="profile" :sports="sports" :busy="busy" :error="error" :offline="!online" @save="saveProfile" />
-        <Questionnaire v-else-if="effectivePage === 'assessment' && settings" key="assessment" :profile="profile" :draft="draft" :settings="settings" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')">
+        <ProfileForm v-else-if="effectivePage === 'profile'" key="profile" :profile="profile" :sports="sports" :busy="busy" :error="error" :offline="!online || !session.authenticated.value" @save="saveProfile" />
+        <Questionnaire v-else-if="effectivePage === 'assessment' && activeSettings" key="assessment" :profile="profile" :draft="draft" :settings="activeSettings" :previous-day="home?.last_assessment?.filled_at" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')">
           <template #restq="{ current, save }"><RestqForm :current="current" :busy="busy" @save="save" /></template>
         </Questionnaire>
-        <HistoryPage v-else-if="effectivePage === 'history'" key="history" :api="api" @export="go('export')" />
-        <ExportPage v-else-if="effectivePage === 'export'" key="export" :api="api" />
-        <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" />
-        <SettingsPage v-else-if="effectivePage === 'settings'" key="settings" :api="api" :appearance="appearance" :pin="pin" :account-deleted="accountDeleted" />
-        <AssessmentResult v-else-if="effectivePage === 'result' && (result || lastResult)" key="result" :assessment="(result || lastResult)!" :preliminary="preliminary" :pending="Boolean(pending)" @home="go('home')" @resume="openAssessment">
-          <template #restq><RestqChart :report="resultReport((result || lastResult)!, pending?.answers.restq)" :hints="reportHints((result || lastResult)!)" /></template>
+        <HistoryPage v-else-if="effectivePage === 'history'" key="history" :api="api" :assessment-label="assessmentLabel"
+          :assessment-busy="busy" @assessment="openAssessment" @export="openExport('history')" />
+        <ExportPage v-else-if="effectivePage === 'export'" key="export" :api="api" @back="go(exportReturn)" />
+        <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" :api="api" />
+        <SettingsPage v-else-if="effectivePage === 'settings'" key="settings" :api="api" :appearance="appearance" :pin="pin" :account-deleted="accountDeleted" :pending="queue.length" @export="openExport('settings')" />
+        <AssessmentResult v-else-if="effectivePage === 'result' && (result || lastResult)" key="result" :assessment="(result || lastResult)!" :preliminary="preliminary" :pending="Boolean(viewedPending)" @home="go('home')" @resume="openAssessment">
+          <template #restq><RestqChart :report="resultReport((result || lastResult)!, viewedPending?.request.answers.restq)" :hints="reportHints((result || lastResult)!)" /></template>
         </AssessmentResult>
       </Transition>
-      <div v-if="showLogout" class="overlay" @click.self="showLogout = false"><div class="surface form-panel dialog" role="alertdialog" aria-modal="true" aria-label="Выход из аккаунта" @keydown.esc="showLogout = false"><h2>Выйти из аккаунта?</h2><p>Неотправленная самооценка будет удалена из этой вкладки.</p><div class="form-actions"><button class="button secondary" @click="showLogout = false">Остаться</button><button class="button primary" @click="exit">Выйти</button></div></div></div>
+      <div v-if="showLogout" class="overlay" @click.self="showLogout = false"><div class="surface form-panel dialog" role="alertdialog" aria-modal="true" aria-label="Выход из аккаунта" @keydown.esc="showLogout = false"><h2>Выйти из аккаунта?</h2><p>Неотправленные самооценки останутся в этом браузере. Войдите в тот же аккаунт, чтобы их отправить.</p><div class="form-actions"><button class="button secondary" @click="showLogout = false">Остаться</button><button class="button primary" @click="exit">Выйти</button></div></div></div>
     </main>
   </div>
 </template>

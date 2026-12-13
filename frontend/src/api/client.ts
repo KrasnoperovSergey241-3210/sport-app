@@ -72,6 +72,7 @@ export interface ProfilePayload {
   total_experience?: number | null;
   sport_experience?: number | null;
   is_complete?: boolean;
+  assessment_context?: string;
 }
 
 export interface ProfileChangeItem {
@@ -84,6 +85,12 @@ export interface ProfileChangeItem {
 export interface AssessmentCompleteRequest {
   client_uuid: string;
   filled_at?: string;
+  settings_version?: number;
+  rules_context?: string;
+  form_version?: number;
+  timezone?: string;
+  profile_context?: string;
+  draft_revision?: string;
   answers: Record<string, unknown>;
 }
 
@@ -91,6 +98,7 @@ export interface ReminderSettingsPayload {
   notify_time: string;
   timezone: string;
   due_date?: string | null;
+  web_push_key?: string;
 }
 
 export interface SportApiClientOptions {
@@ -236,7 +244,7 @@ export class SportApiClient {
   }
 
   getPublicSettings() {
-    return this.request<{ version: number; data: Record<string, unknown> }>("/api/settings/", {
+    return this.request<{ version: number; rules_context: string; form_version: number; policy_version: string; registration?: { available: boolean; message: string | null }; privacy: { policy_url: string; consent_url: string; operator: string; contact: string }; data: Record<string, unknown> }>("/api/settings/", {
       auth: false,
     });
   }
@@ -251,7 +259,7 @@ export class SportApiClient {
     return data;
   }
 
-  registerStart(payload: { contact: string; birth_date: string; consent: boolean }) {
+  registerStart(payload: { contact: string; birth_date: string; consent: boolean; timezone: string; policy_version?: string }) {
     return this.request<{ detail: string; resend_in: number; debug_code?: string }>(
       "/api/auth/register/start/",
       { method: "POST", body: payload, auth: false }
@@ -348,11 +356,11 @@ export class SportApiClient {
   }
 
   getProfile() {
-    return this.request<ProfilePayload>("/api/profile/");
+    return this.request<ProfilePayload>("/api/profile/", { query: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
   }
 
   updateProfile(payload: ProfilePayload, method: "PUT" | "PATCH" = "PATCH") {
-    return this.request<ProfilePayload>("/api/profile/", { method, body: payload });
+    return this.request<ProfilePayload>("/api/profile/", { method, body: payload, query: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
   }
 
   setSeasonPeriod(
@@ -374,7 +382,7 @@ export class SportApiClient {
   }
 
   getAssessments(params?: { from?: string; to?: string }) {
-    return this.request<Record<string, unknown>[]>("/api/assessments/", { query: params });
+    return this.request<Record<string, unknown>[]>("/api/assessments/", { query: { ...params, tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
   }
 
   getAssessmentDetail(id: string) {
@@ -394,10 +402,10 @@ export class SportApiClient {
     );
   }
 
-  saveDraft(data: Record<string, unknown>) {
+  saveDraft(data: Record<string, unknown>, revision?: string) {
     return this.request<{ updated_at: string; expires_at: string }>("/api/assessments/draft/", {
       method: "PUT",
-      body: { data },
+      body: { data, revision },
     });
   }
 
@@ -408,6 +416,7 @@ export class SportApiClient {
   getExportData(params?: { from?: string; to?: string; include_name?: boolean }) {
     return this.request<Record<string, unknown>>("/api/export/data/", {
       query: {
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
         from: params?.from,
         to: params?.to,
         include_name: params?.include_name ? 1 : undefined,
@@ -428,6 +437,10 @@ export class SportApiClient {
 
   registerDevice(payload: { token: string; platform: "ios" | "android" | "web" }) {
     return this.request<void>("/api/devices/", { method: "POST", body: payload });
+  }
+
+  registerWebPush(subscription: { endpoint: string; keys: { p256dh: string; auth: string } }) {
+    return this.request<void>("/api/devices/", { method: "POST", body: { platform: "web", subscription } });
   }
 
   removeDevice(token: string) {

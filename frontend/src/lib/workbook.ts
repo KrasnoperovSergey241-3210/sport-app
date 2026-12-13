@@ -3,7 +3,7 @@ import type { ProfileChangeItem } from '../api/client'
 import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, seasons, symptoms, syncopeDetails } from './forms'
 import { RESTQ_SCALES } from './scoring'
 import { changeValue, profileChangeLabels, type EntryDetail, type SportSnapshot } from './history'
-import { labelsFor, questionsForRecord } from './recordFields'
+import { illnessPeriod, labelsFor, questionsForRecord } from './recordFields'
 import { blockLabels, restqNumbers, timingLabels } from './restq'
 
 interface ExportProfile {
@@ -32,24 +32,35 @@ export interface ExportData {
 export const sheetNames = ['Профиль', 'Самооценки', 'RESTQ-Sport', 'Изменения профиля'] as const
 const yesNo = (value: unknown) => value === true ? 'да' : value === false ? 'нет' : null
 const decimal = (value: number | null | undefined, digits = 2): Cell => value == null ? null : { value, type: Number, format: digits === 1 ? '0.0' : '0.00' }
-function date(value: string | null | undefined, withTime = false): Cell {
+function date(value: string | null | undefined, withTime = false, timezone?: string): Cell {
   if (!value) return null
   const actual = new Date(value.length === 10 ? `${value}T00:00:00Z` : value)
   if (!Number.isFinite(actual.valueOf())) return null
-  const local = value.length === 10 ? actual : new Date(Date.UTC(actual.getFullYear(), actual.getMonth(), actual.getDate(),
-    withTime ? actual.getHours() : 0, withTime ? actual.getMinutes() : 0))
+  let local = actual
+  if (value.length > 10) {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone || undefined, hourCycle: 'h23', year: 'numeric', month: '2-digit',
+      day: '2-digit', hour: '2-digit', minute: '2-digit',
+    }).formatToParts(actual)
+    const get = (name: string) => Number(parts.find(part => part.type === name)?.value)
+    local = new Date(Date.UTC(get('year'), get('month') - 1, get('day'), withTime ? get('hour') : 0, withTime ? get('minute') : 0))
+  }
   return { value: local, type: Date, format: withTime ? 'dd.mm.yyyy hh:mm' : 'dd.mm.yyyy' }
 }
 
 function table(name: string, columns: string[], rows: Row[]): Sheet<Blob> {
+  const widths: Record<string, number> = { 'Код записи': 39, 'Дата и время': 24, 'Период сезона': 27 }
   return {
     sheet: name, stickyRowsCount: 1,
-    columns: columns.map((title) => ({ width: Math.min(42, Math.max(12, title.length + 2)) })),
+    columns: columns.map((title) => ({ width: widths[title] ?? Math.min(42, Math.max(12, title.length + 2)) })),
     data: [columns.map((value) => ({ value, type: String, fontWeight: 'bold', height: 28, wrap: true, backgroundColor: '#EDE7FB' })), ...rows],
   }
 }
 
 const questionNames = new Map(questionsForRecord.map(({ id, text }) => [id, text]))
+questionNames.set('2.3', 'Мышечная боль')
+questionNames.set('2.4', 'Усталость')
+questionNames.set('5.4', 'Терморегуляция')
 const questionKey = new Map(questionsForRecord.map(({ id, key }) => [id, key]))
 type AssessmentColumn = { title: string; read: (row: EntryDetail) => Cell }
 function yesNoQuestions(ids: string[]): AssessmentColumn[] {
@@ -58,7 +69,7 @@ function yesNoQuestions(ids: string[]): AssessmentColumn[] {
 
 const assessmentColumns: AssessmentColumn[] = [
   { title: 'Код записи', read: (r) => r.id },
-  { title: 'Дата и время', read: (r) => date(r.filled_at, true) },
+  { title: 'Дата и время', read: (r) => date(r.filled_at, true, r.filled_timezone) },
   { title: 'Возраст', read: (r) => r.age },
   { title: 'Вид спорта', read: (r) => r.sport.name },
   { title: 'Тренировок в неделю', read: (r) => r.trainings_per_week },
@@ -95,6 +106,8 @@ const assessmentColumns: AssessmentColumn[] = [
   { title: 'Причины', read: (r) => r.result.reasons.join('\n') || null },
   { title: 'Дата следующей самооценки', read: (r) => date(r.next_due_date) },
   { title: 'Версия настроек', read: (r) => r.settings_version },
+  { title: 'Версия анкеты', read: (r) => r.form_version ?? 1 },
+  { title: 'Период вопроса 4.4', read: (r) => illnessPeriod(r.form_version) },
 ]
 
 function changeCell(field: string, value: string): Cell {
@@ -116,7 +129,7 @@ export function exportSheets(data: ExportData, includeName: boolean, range: { fr
     ['Общий стаж', p.total_experience], ['Стаж в данном виде спорта', p.sport_experience],
     ['Тренировок в неделю', p.trainings_per_week], ['Часов в неделю', decimal(p.hours_per_week, 1)],
   ]
-  const assessments = data.assessments.filter(({ filled_at }) => inRange(filled_at, range))
+  const assessments = data.assessments.filter((row) => inRange(row.local_date ?? row.filled_at, range))
   const scores = Object.entries(RESTQ_SCALES)
   const blocks = Object.keys(blockLabels) as (keyof typeof blockLabels)[]
   const restqColumns = ['Код записи', 'Дата', 'До или после нагрузки', ...restqNumbers.map((n) => `Ответ ${n}`),
@@ -126,7 +139,7 @@ export function exportSheets(data: ExportData, includeName: boolean, range: { fr
   const restqRows = assessments.flatMap((record): Row[] => {
     const r = record.restq
     if (!r) return []
-    return [[record.id, date(record.filled_at), timingLabels[r.timing], ...restqNumbers.map((n) => r.answers?.[n]),
+    return [[record.id, date(record.local_date ?? record.filled_at), timingLabels[r.timing], ...restqNumbers.map((n) => r.answers?.[n]),
       ...scores.flatMap(([n]) => {
         const scale = r.scales.find((row) => row.no === Number(n))
         return [scale?.sum, decimal(scale?.mean)]
@@ -145,7 +158,7 @@ export function exportSheets(data: ExportData, includeName: boolean, range: { fr
 }
 
 function inRange(value: string, { from, to }: { from: string; to: string }) {
-  const day = dateKey(new Date(value))
+  const day = value.length === 10 ? value : dateKey(new Date(value))
   return (!from || day >= from) && (!to || day <= to)
 }
 

@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
@@ -10,24 +10,34 @@ from apps.profiles.models import AthleteProfile
 from apps.profiles.services import apply_profile_update
 from apps.reminders.services import get_schedule, schedule_next, tz_of
 
+from .context import read_profile_context
 from .models import AssessmentDraft, RestqResult, SelfAssessment
 from .scoring import evaluate, kerdo_class, kerdo_index, next_due_days, restq_score
 
 
 @transaction.atomic
-def complete_assessment(user, data: dict, settings_obj):
+def complete_assessment(user, data: dict, settings_obj, request_hash):
     """Сохранить завершённую самооценку. Все расчёты выполняются на сервере по исходным ответам."""
     cfg = settings_obj.data
     answers = jsonable(data["answers"])
-    profile = AthleteProfile.objects.select_related("sport").get(user=user)
+    profile = AthleteProfile.objects.select_for_update(of=("self",)).select_related("sport").get(user=user)
+    original = read_profile_context(data.get("profile_context"), user)
+    matching_draft = AssessmentDraft.objects.filter(user=user, client_uuid=data["client_uuid"])
+    if data["form_version"] >= 2:
+        synced = matching_draft.filter(expires_at__gt=timezone.now()).first()
+        if synced and data.get("draft_revision") != synced.updated_at.isoformat():
+            raise DomainError("Черновик изменён на другом устройстве. Проверьте сохранённые ответы.", "draft_conflict", 409)
     if not profile.is_complete:
         raise DomainError("Сначала заполните профиль", "profile_incomplete", 409)
 
     filled_at = data.get("filled_at") or timezone.now()
-    local_date = filled_at.astimezone(tz_of(get_schedule(user).timezone)).date()
+    zone = data.get("timezone") or get_schedule(user).timezone
+    local_date = filled_at.astimezone(tz_of(zone)).date()
     is_latest = not SelfAssessment.objects.filter(user=user, filled_at__gt=filled_at).exists()
 
-    if is_latest:  # устаревшую офлайн-запись нельзя использовать, чтобы откатить профиль назад
+    profile_matches = (original["revision"] == profile.updated_at.isoformat() if original
+                       else not data.get("filled_at") or profile.updated_at <= filled_at)
+    if is_latest and profile_matches:
         profile = apply_profile_update(
             user,
             {
@@ -54,8 +64,12 @@ def complete_assessment(user, data: dict, settings_obj):
         user=user,
         client_uuid=data["client_uuid"],
         filled_at=filled_at,
-        age=age_on(profile.birth_date, local_date),
-        sport=profile.sport_snapshot(),
+        local_date=local_date,
+        filled_timezone=zone,
+        form_version=data["form_version"],
+        request_hash=request_hash,
+        age=age_on(date.fromisoformat(original["birth_date"]) if original else profile.birth_date, local_date),
+        sport=original["sport"] if original else profile.sport_snapshot(),
         trainings_per_week=answers["trainings_per_week"],
         hours_per_week=Decimal(str(answers["hours_per_week"])),
         season_period=answers["season_period"],
@@ -93,7 +107,7 @@ def complete_assessment(user, data: dict, settings_obj):
             balance=res["balance"],
         )
 
-    AssessmentDraft.objects.filter(user=user).delete()
+    matching_draft.delete()
     if is_latest:
         schedule_next(user, due, cfg)
     return rec

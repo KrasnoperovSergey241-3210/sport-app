@@ -7,6 +7,8 @@ const props = defineProps<{ current?: RestqAnswers | null; busy: boolean }>()
 const emit = defineEmits<{ save: [value: RestqAnswers] }>()
 const page = ref(-1)
 const heading = ref<HTMLElement>()
+const batchHeading = ref<HTMLElement>()
+const root = ref<HTMLElement>()
 const error = ref('')
 const showingComplete = ref(restqComplete(props.current))
 const timing = computed(() => props.current?.timing)
@@ -22,8 +24,9 @@ async function show(next: number) {
   error.value = ''
   page.value = next
   await nextTick()
-  heading.value?.focus()
-  heading.value?.scrollIntoView({ block: 'nearest' })
+  const anchor = next < 0 ? heading.value : batchHeading.value
+  anchor?.focus({ preventScroll: true })
+  anchor?.scrollIntoView({ block: 'start' })
 }
 
 function setTiming(value: RestqAnswers['timing']) {
@@ -45,7 +48,9 @@ function advance() {
   const missing = items.value.find((number) => !validAnswer(props.current?.answers[number]))
   if (missing !== undefined) {
     error.value = `Ответьте на утверждение ${missing}.`
-    document.querySelector<HTMLElement>(`[name="restq-${missing}"]`)?.focus()
+    const input = root.value?.querySelector<HTMLElement>(`[name="restq-${missing}"]`)
+    input?.focus({ preventScroll: true })
+    input?.closest('fieldset')?.scrollIntoView({ block: 'nearest' })
     return
   }
   if (page.value < restqLastPage) { void show(page.value + 1); return }
@@ -60,7 +65,7 @@ function advance() {
 </script>
 
 <template>
-  <section class="sport-restq form-stack" aria-labelledby="restq-title">
+  <section ref="root" class="sport-restq form-stack" aria-labelledby="restq-title">
     <h3 id="restq-title" ref="heading" tabindex="-1">RESTQ-Sport</h3>
     <template v-if="showingComplete && complete">
       <p role="status">Заполнено {{ restqItemCount }} из {{ restqItemCount }} · {{ timingLabels[timing!] }}</p>
@@ -79,7 +84,8 @@ function advance() {
       </template>
       <template v-else>
         <div>
-          <p>Утверждения {{ items[0] }}–{{ items[items.length - 1] }} из {{ restqItemCount }} · за последние 3 дня и ночи</p>
+          <h4 ref="batchHeading" tabindex="-1" class="restq-batch">Утверждения {{ items[0] }}–{{ items[items.length - 1] }} из {{ restqItemCount }}</h4>
+          <p class="muted">За последние 3 дня и ночи</p>
           <progress :value="answered" :max="restqItemCount" aria-label="Заполнено утверждений RESTQ-Sport" />
         </div>
         <ol class="sport-frequency" start="0"><li v-for="(label, value) in frequencyLabels" :key="value">{{ value }} · {{ label }}</li></ol>

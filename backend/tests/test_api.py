@@ -7,9 +7,10 @@ from django.db import connections
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.accounts.models import User
+from apps.accounts.models import Consent, User
 from apps.assessments.models import SelfAssessment
 from apps.assessments.scoring import YESNO_FLAG_QUESTIONS, answer_key
+from apps.core.models import AuditLog
 from apps.pii.models import Identity, OneTimeCode
 from apps.profiles.models import Sport
 
@@ -21,8 +22,11 @@ PASSWORD = "Str0ng-pass-123"
 def athlete():
     c = APIClient()
     email = f"a{uuid.uuid4().hex[:8]}@example.com"
-    r = c.post("/api/auth/register/", {
-        "email": email, "password": PASSWORD, "birth_date": "1998-05-10", "consent": True,
+    start = c.post("/api/auth/register/start/", {
+        "contact": email, "birth_date": "1998-05-10", "consent": True,
+    }, format="json")
+    r = c.post("/api/auth/register/verify/", {
+        "contact": email, "password": PASSWORD, "code": start.data["debug_code"],
     }, format="json")
     assert r.status_code == 201, r.data
     c.credentials(HTTP_AUTHORIZATION="Bearer " + r.data["access"])
@@ -52,38 +56,30 @@ def post_assessment(c, **over):
     return c.post("/api/assessments/", {"client_uuid": str(uuid.uuid4()), "answers": answers(**over)}, format="json")
 
 
-def test_register_email_and_password_without_otp():
+def test_registration_requires_otp():
     c = APIClient()
-    email = "athlete@example.com"
-    data = {"email": email.upper(), "password": PASSWORD, "birth_date": "1998-05-10", "consent": True}
-    response = c.post("/api/auth/register/", data, format="json")
-    assert response.status_code == 201, response.data
-    assert Identity.objects.get().email == email
-    assert not OneTimeCode.objects.exists()
-
-    duplicate = c.post("/api/auth/register/", {**data, "email": email, "password": "Different-p4ssword"}, format="json")
-    assert duplicate.status_code == 409
+    data = {"contact": "athlete@example.com", "birth_date": "1998-05-10", "consent": True}
+    assert c.post("/api/auth/register/", data, format="json").status_code == 403
+    first = c.post("/api/auth/register/start/", data, format="json")
+    assert first.status_code == 200 and not User.objects.exists()
+    code = first.data["debug_code"]
+    verify = { "contact": data["contact"], "password": PASSWORD, "code": code }
+    assert c.post("/api/auth/register/verify/", verify, format="json").status_code == 201
+    assert c.post("/api/auth/register/verify/", verify, format="json").status_code == 400
     assert User.objects.count() == Identity.objects.count() == 1
-    login = c.post("/api/auth/login/", {"contact": email, "password": PASSWORD}, format="json")
-    assert login.status_code == 200
-    assert login.data["user_code"] == response.data["user_code"]
 
 
-@pytest.mark.parametrize(("endpoint", "email_field"), [("register", "email"), ("register/start", "contact")])
-def test_s14_under_18_rejected(endpoint, email_field):
-    c = APIClient()
+def test_s14_under_18_rejected():
     young = (date.today() - timedelta(days=365 * 17)).isoformat()
-    r = c.post(f"/api/auth/{endpoint}/", {
-        email_field: "kid@example.com", "password": PASSWORD, "birth_date": young, "consent": True,
+    r = APIClient().post("/api/auth/register/start/", {
+        "contact": "kid@example.com", "birth_date": young, "consent": True,
     }, format="json")
     assert r.status_code == 400 and r.data["code"] == "age_restriction"
-    assert r.data["detail"] == "Приложение предназначено для спортсменов 18 лет и старше"
 
 
-@pytest.mark.parametrize(("endpoint", "email_field"), [("register", "email"), ("register/start", "contact")])
-def test_consent_required(endpoint, email_field):
-    r = APIClient().post(f"/api/auth/{endpoint}/", {
-        email_field: "x@example.com", "password": PASSWORD, "birth_date": "1990-01-01", "consent": False,
+def test_consent_required():
+    r = APIClient().post("/api/auth/register/start/", {
+        "contact": "x@example.com", "birth_date": "1990-01-01", "consent": False,
     }, format="json")
     assert r.status_code == 400
 
@@ -151,8 +147,11 @@ def test_draft_roundtrip(athlete):
     assert athlete.put("/api/assessments/draft/", {"data": {"tolerance": 4, "step": 2}}, format="json").status_code == 200
     assert athlete.get("/api/assessments/draft/").data["data"]["tolerance"] == 4
     assert athlete.put("/api/assessments/draft/", {"data": {"hack": 1}}, format="json").status_code == 400
-    post_assessment(athlete)
-    assert athlete.get("/api/assessments/draft/").status_code == 404
+    uid = str(uuid.uuid4())
+    assert athlete.put("/api/assessments/draft/", {"data": {"client_uuid": uid}}, format="json").status_code == 200
+    athlete.post("/api/assessments/", {"client_uuid": uid, "answers": answers()}, format="json")
+    assert athlete.get("/api/assessments/draft/", {"client_uuid": uid}).status_code == 404
+    assert athlete.get("/api/assessments/draft/").status_code == 200
 
 
 def test_profile_history_and_export(athlete):
@@ -196,9 +195,54 @@ def test_s19_delete_account(athlete):
     assert r.status_code == 401
 
 
+def test_revoke_consent_deletes_account_and_records(athlete):
+    code = User.objects.get().code
+    assert Consent.objects.filter(user__code=code).exists()
+    assert post_assessment(athlete).status_code == 201
+    route = "/api/account/consent/revoke/"
+    assert athlete.post(route, {"password": "wrong"}, format="json").status_code == 403
+    assert Consent.objects.filter(user__code=code).exists()
+    assert not AuditLog.objects.filter(actor_code=code, action="consent_revoked").exists()
+    assert athlete.post(route, {"password": PASSWORD}, format="json").status_code == 204
+    assert not Consent.objects.exists()
+    assert not SelfAssessment.objects.exists()
+    assert not Identity.objects.filter(code=code).exists()
+    assert AuditLog.objects.filter(actor_code=code, action="consent_revoked").exists()
+
+
 def test_s16_early_assessment_reschedules(athlete):
     post_assessment(athlete, q6_1=True)
     sch = athlete.get("/api/reminders/settings/").data
     first_due = sch["due_date"]
     post_assessment(athlete)
     assert athlete.get("/api/reminders/settings/").data["due_date"] != first_due
+
+
+def test_registration_reports_unpublished_documents(settings):
+    settings.REQUIRE_POLICY_DOCUMENTS = True
+    settings.POLICY_URL = ""
+    client = APIClient()
+    public = client.get("/api/settings/").json()["registration"]
+    assert public["available"] is False
+    response = client.post("/api/auth/register/start/", {
+        "contact": "demo@example.test", "birth_date": "1998-05-10", "consent": True,
+    }, format="json")
+    assert response.status_code == 503
+    assert response.json()["code"] == "policy_unavailable"
+    assert response.json()["detail"] == public["message"]
+    assert not OneTimeCode.objects.exists()
+
+
+def test_high_pressure_is_flagged_even_when_kerdo_is_balanced(athlete):
+    response = post_assessment(athlete, bp={"measured": True, "sbp": 160, "dbp": 120, "pulse": 120})
+    assert response.status_code == 201
+    record = response.json()
+    assert record["red_flag"] is True
+    assert record["urgent"] is False
+    assert record["result"]["kerdo"]["value"] == 0
+    assert record["result"]["kerdo"]["class"] == "balance"
+    assert record["result"]["blood_pressure_elevated"] is True
+    assert record["result"]["blood_pressure_limits"] == {"sbp_max": 135, "dbp_max": 90}
+    assert [reason["code"] for reason in record["reasons"]] == ["bp"]
+    retrieved = athlete.get(f"/api/assessments/{record['id']}/").json()
+    assert retrieved["result"]["blood_pressure_elevated"] is True

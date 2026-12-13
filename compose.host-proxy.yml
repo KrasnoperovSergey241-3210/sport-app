@@ -1,0 +1,9 @@
+services:
+  api:
+    ports:
+      - "127.0.0.1:${SPORT_UPSTREAM_PORT:-18000}:8000"
+  web:
+    network_mode: host
+    ports: !reset []
+    environment:
+      CADDY_API_UPSTREAM: 127.0.0.1:${SPORT_UPSTREAM_PORT:-18000}

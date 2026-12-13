@@ -21,3 +21,15 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(caches.open(cacheName).then(async (cache) => (await cache.match(url.pathname)) || fetch(event.request)))
   }
 })
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(self.registration.showNotification('Самооценка', {
+    body: 'Пора пройти самооценку состояния',
+    tag: 'sport-assessment-reminder',
+  }))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(self.clients.openWindow(new URL('/#home', self.location.origin).href))
+})

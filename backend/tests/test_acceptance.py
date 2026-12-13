@@ -1,4 +1,5 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as utc_zone
+from zoneinfo import ZoneInfo
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -36,19 +37,22 @@ def test_s15_hrv_is_empty_and_does_not_change_result(athlete):
     assert record["result"] == with_hrv["result"]
 
 
-def test_s16_assessment_exactly_ten_days_later(athlete):
-    now = timezone.now()
+@pytest.mark.parametrize("hour", [13, 22])
+def test_s16_assessment_exactly_ten_days_later(athlete, hour):
+    now = datetime(2026, 12, 12, hour, 10, tzinfo=utc_zone.utc)
+    zone = ZoneInfo("Europe/Moscow")
     earlier = now - timedelta(days=10)
     results = []
     for moment, season in [(earlier, "preparation"), (now, "camp")]:
-        response = athlete.post("/api/assessments/", {
-            "client_uuid": str(uuid4()), "filled_at": moment.isoformat(), "answers": answers(season_period=season),
-        }, format="json")
+        with patch("django.utils.timezone.now", return_value=now):
+            response = athlete.post("/api/assessments/", {
+                "client_uuid": str(uuid4()), "filled_at": moment.isoformat(), "answers": answers(season_period=season),
+            }, format="json")
         assert response.status_code == 201
         results.append(response.json())
     schedule = athlete.get("/api/reminders/settings/").json()
-    assert results[0]["next_due_date"] == (earlier.date() + timedelta(days=30)).isoformat()
-    assert schedule["due_date"] == results[-1]["next_due_date"] == (now.date() + timedelta(days=30)).isoformat()
+    assert results[0]["next_due_date"] == (earlier.astimezone(zone).date() + timedelta(days=30)).isoformat()
+    assert schedule["due_date"] == results[-1]["next_due_date"] == (now.astimezone(zone).date() + timedelta(days=30)).isoformat()
 
 
 def test_s18_dispatched_push_uses_only_generic_copy(athlete):

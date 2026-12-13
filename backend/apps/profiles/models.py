@@ -60,7 +60,11 @@ class AthleteProfile(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     def age(self, on=None) -> int:
-        return age_on(self.birth_date, on or timezone.localdate())
+        if on is None:
+            from apps.reminders.services import get_schedule, tz_of
+
+            on = timezone.now().astimezone(tz_of(get_schedule(self.user).timezone)).date()
+        return age_on(self.birth_date, on)
 
     @property
     def is_complete(self) -> bool:

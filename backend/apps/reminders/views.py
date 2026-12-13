@@ -1,4 +1,8 @@
-from datetime import time
+import base64
+import binascii
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from rest_framework import serializers, status
@@ -34,6 +38,7 @@ class ReminderSettingsView(APIView):
             "notify_time": sch.notify_time.strftime("%H:%M"),
             "timezone": sch.timezone,
             "due_date": sch.due_date,
+            "web_push_key": settings.WEB_PUSH_PUBLIC_KEY,
         }
 
     def get(self, request):
@@ -50,8 +55,43 @@ class ReminderSettingsView(APIView):
 
 
 class DeviceSerializer(serializers.Serializer):
-    token = serializers.CharField(max_length=512)
+    token = serializers.CharField(max_length=800, required=False)
+    subscription = serializers.DictField(required=False)
     platform = serializers.ChoiceField(choices=DeviceToken.Platform.choices)
+
+
+    def validate(self, data):
+        if "subscription" not in data:
+            if data["platform"] == "web" or not data.get("token"):
+                raise serializers.ValidationError("Требуется подписка браузера")
+            return data
+        sub = data["subscription"]
+        endpoint = sub.get("endpoint")
+        try:
+            if not isinstance(endpoint, str) or not endpoint.isascii() or len(endpoint) > 800:
+                raise ValueError
+            url = urlsplit(endpoint)
+            host = url.hostname or ""
+            allowed = any(host == item or (item.startswith(".") and host.endswith(item)) for item in settings.WEB_PUSH_HOSTS)
+            if (url.scheme != "https" or not allowed or url.username or url.password or url.port not in (443, None)
+                    or url.netloc not in (host, f"{host}:443") or not url.path.startswith("/")
+                    or url.fragment or "\\" in endpoint or any(ord(char) <= 32 for char in endpoint)):
+                raise ValueError
+            keys = sub["keys"]
+            clean = {}
+            for name, length in (("p256dh", 65), ("auth", 16)):
+                key = keys[name]
+                if not isinstance(key, str) or len(key) > 92:
+                    raise ValueError
+                decoded = base64.b64decode(key + "=" * (-len(key) % 4), altchars=b"-_", validate=True)
+                if len(decoded) != length or (name == "p256dh" and decoded[0] != 4):
+                    raise ValueError
+                clean[name] = key
+            if data["platform"] != "web":
+                raise ValueError
+        except (ValueError, KeyError, TypeError, binascii.Error):
+            raise serializers.ValidationError("Некорректная или неподдерживаемая подписка браузера")
+        return {"platform": "web", "token": endpoint, "subscription": {"endpoint": endpoint, "keys": clean}}
 
 
 class DeviceView(APIView):
@@ -64,7 +104,8 @@ class DeviceView(APIView):
         s.is_valid(raise_exception=True)
         DeviceToken.objects.update_or_create(
             token=s.validated_data["token"],
-            defaults={"user": request.user, "platform": s.validated_data["platform"]},
+            defaults={"user": request.user, "platform": s.validated_data["platform"],
+                      "subscription": s.validated_data.get("subscription")},
         )
         return Response(status=status.HTTP_204_NO_CONTENT)
 

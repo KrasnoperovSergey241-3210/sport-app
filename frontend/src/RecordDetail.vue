@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import AssessmentResult from './AssessmentResult.vue'
-import { formatDate, hrvConditions, hrvMetrics, seasons } from './lib/forms'
+import { formatDate, illnessFrequency, hrvConditions, hrvMetrics, seasons } from './lib/forms'
 import { numberFormat, type EntryDetail } from './lib/history'
-import { answerText, extraAnswers, questionsForRecord } from './lib/recordFields'
+import { answerText, extraAnswers, illnessPeriod, questionLabel, questionsForRecord } from './lib/recordFields'
 import { frequencyLabels, reportHints, restqContent, restqNumbers } from './lib/restq'
 import RestqChart from './RestqChart.vue'
 
 const props = defineProps<{ detail: EntryDetail }>()
 defineEmits<{ back: [] }>()
 const answers = computed(() => [
-  ...questionsForRecord.map(({ id, text, key }) => ({ title: `${id}. ${text}`, value: answerText(props.detail.answers[key]) })),
+  ...questionsForRecord.map(({ id, text, key }) => ({ title: `${id}. ${questionLabel(id, text, props.detail.form_version)}`, value: answerText(props.detail.answers[key]) })),
+  { title: `Частота заболеваний ${illnessPeriod(props.detail.form_version)}`,
+    value: illnessFrequency[props.detail.answers.q4_4 as keyof typeof illnessFrequency] ?? '' },
   ...extraAnswers.map(({ title, read }) => ({ title, value: answerText(read(props.detail.answers)) })),
 ].filter(({ value }) => value !== ''))
 </script>
@@ -35,10 +37,10 @@ const answers = computed(() => [
         <div v-else><dt>ВРС</dt><dd>Не измерялась</dd></div>
       </dl>
       <details class="sport-details"><summary>Ответы самооценки</summary>
-        <dl class="sport-data-list"><div v-for="row in answers" :key="row.title"><dt>{{ row.title }}</dt><dd>{{ row.value }}</dd></div></dl>
+        <dl class="sport-answer-list"><div v-for="row in answers" :key="row.title"><dt>{{ row.title }}</dt><dd>{{ row.value }}</dd></div></dl>
       </details>
       <details v-if="detail.restq?.answers" class="sport-details"><summary>Ответы RESTQ-Sport</summary>
-        <dl class="sport-data-list"><div v-for="number in restqNumbers" :key="number"><dt>{{ restqContent ? `${number}. ${restqContent.statements[number - 1]}` : `Утверждение ${number}` }}</dt><dd>{{ detail.restq.answers[number] }} · {{ frequencyLabels[detail.restq.answers[number]] }}</dd></div></dl>
+        <dl class="sport-answer-list"><div v-for="number in restqNumbers" :key="number"><dt>{{ restqContent ? `${number}. ${restqContent.statements[number - 1]}` : `Утверждение ${number}` }}</dt><dd>{{ detail.restq.answers[number] }} · {{ frequencyLabels[detail.restq.answers[number]] }}</dd></div></dl>
       </details>
     </section>
   </div>

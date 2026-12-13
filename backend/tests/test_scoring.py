@@ -135,3 +135,19 @@ def test_s18_push_text_has_no_medical_info():
     body = CFG["texts"]["push_body"].lower()
     assert body == "пора пройти самооценку состояния"
     assert not any(w in body for w in ("флаг", "врач", "давлен", "боль", "индекс", "restq"))
+
+
+def test_shared_scoring_fixtures():
+    import json
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).resolve().parents[2] / "tests/fixtures/scoring.json").read_text())
+    for case in data["kerdo"]:
+        assert float(sc.kerdo_index(case["dbp"], case["pulse"])) == case["value"]
+    for case in data["restq"]:
+        answers = {str(i): case["baseline"] for i in range(1, 78)}
+        answers.update(case["answers"])
+        result = sc.restq_score(answers)
+        assert result["scales"]["12"] == case["sleep"]
+        flat = {**result, **result["blocks"]}
+        assert {k: flat[k] for k in case["totals"]} == case["totals"]

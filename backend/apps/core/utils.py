@@ -21,3 +21,18 @@ def jsonable(obj):
         raise TypeError(f"Нельзя сериализовать {type(o)}")
 
     return json.loads(json.dumps(obj, default=default))
+
+
+def request_zone(request):
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    value = request.query_params.get("tz")
+    if value:
+        try:
+            return ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({"tz": ["Неизвестный часовой пояс"]})
+    from apps.reminders.services import get_schedule, tz_of
+
+    return tz_of(get_schedule(request.user).timezone)

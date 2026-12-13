@@ -72,29 +72,27 @@ export function answerKey(qid: string): string {
   return "q" + qid.replace(".", "_");
 }
 
-function roundHalfUp(num: number, decimals: number): number {
-  const factor = Math.pow(10, decimals);
-  const sign = num < 0 ? -1 : 1;
-  return sign * (Math.floor(Math.abs(num) * factor + 0.5) / factor);
-}
-
-function mean(values: number[]): number {
-  if (!values.length) return 0;
-  return values.reduce((acc, v) => acc + v, 0) / values.length;
+function roundRatio(numerator: number, denominator: number, decimals: number): number {
+  const scale = 10 ** decimals;
+  const units = Math.floor((2 * Math.abs(numerator) * scale + denominator) / (2 * denominator));
+  return units === 0 ? 0 : (numerator < 0 ? -units : units) / scale;
 }
 
 export function kerdoIndex(dbp: number, pulse: number): number {
-  if (pulse === 0) {
-    throw new Error("ЧСС не может быть равна 0");
-  }
-  const raw = (1 - dbp / pulse) * 100;
-  return roundHalfUp(raw, 1);
+  if (pulse === 0) throw new Error("ЧСС не может быть равна 0");
+  return roundRatio((pulse - dbp) * 100, pulse, 1);
 }
 
 export function kerdoClass(value: number, low = -15, high = 15): KerdoClass {
   if (value > high) return "sympathicotonia";
   if (value < low) return "vagotonia";
   return "balance";
+}
+
+export function isElevatedPressure(
+  sbp: number, dbp: number, thresholds: Pick<SettingsConfig["thresholds"], "sbp_max" | "dbp_max">,
+): boolean {
+  return sbp > thresholds.sbp_max || dbp > thresholds.dbp_max;
 }
 
 export function evaluateAssessment(
@@ -114,6 +112,9 @@ export function evaluateAssessment(
   for (const qid of YESNO_FLAG_QUESTIONS) {
     if (answers[answerKey(qid)] === true) {
       let text = rs[qid] ?? qid;
+      if (qid === "3.4") {
+        text = text.replace("{sbp}", String(th.sbp_max)).replace("{dbp}", String(th.dbp_max));
+      }
       if (qid === "3.3") {
         const rawDetails = Array.isArray(answers["q3_3_detail"])
           ? (answers["q3_3_detail"] as string[])
@@ -132,7 +133,7 @@ export function evaluateAssessment(
     bp.measured &&
     bp.sbp !== undefined &&
     bp.dbp !== undefined &&
-    (bp.sbp > th.sbp_max || bp.dbp > th.dbp_max)
+    isElevatedPressure(bp.sbp, bp.dbp, th)
   ) {
     const bpTpl =
       rs["bp"] ?? "Повышенное АД по данным измерения: {sbp}/{dbp} мм рт. ст.";
@@ -211,16 +212,15 @@ export function scoreRestq(answers: Record<string | number, number>): RestqScore
     normalized[i] = REVERSED_ITEMS.has(i) ? 6 - val : val;
   }
 
-  const rawMeans: Record<number, number> = {};
+  const sums: Record<number, number> = {};
   const scales: Record<string, { sum: number; mean: number }> = {};
   const scaleList: RestqScaleResult[] = [];
 
   for (let no = 1; no <= 19; no++) {
     const meta = RESTQ_SCALES[no];
     const sum = meta.items.reduce((acc, itemNo) => acc + normalized[itemNo], 0);
-    const exactMean = sum / 4;
-    const roundedMean = roundHalfUp(exactMean, 2);
-    rawMeans[no] = exactMean;
+    const roundedMean = sum / 4;
+    sums[no] = sum;
     scales[String(no)] = { sum, mean: roundedMean };
     scaleList.push({
       scaleNo: no,
@@ -232,22 +232,22 @@ export function scoreRestq(answers: Record<string | number, number>): RestqScore
     });
   }
 
-  const totalStressRaw = mean(STRESS_SCALES.map((no) => rawMeans[no]));
-  const totalRecoveryRaw = mean(RECOVERY_SCALES.map((no) => rawMeans[no]));
-  const balanceRaw = totalRecoveryRaw - totalStressRaw;
-
+  const sumScales = (numbers: readonly number[]) => numbers.reduce((sum, no) => sum + sums[no], 0);
+  const average = (numbers: readonly number[]) => roundRatio(sumScales(numbers), 4 * numbers.length, 2);
+  const ns = STRESS_SCALES.length;
+  const nr = RECOVERY_SCALES.length;
   return {
     scales,
     scaleList,
     blocks: {
-      OS: roundHalfUp(mean(BLOCK_SCALES.OS.map((no) => rawMeans[no])), 2),
-      OV: roundHalfUp(mean(BLOCK_SCALES.OV.map((no) => rawMeans[no])), 2),
-      SS: roundHalfUp(mean(BLOCK_SCALES.SS.map((no) => rawMeans[no])), 2),
-      SV: roundHalfUp(mean(BLOCK_SCALES.SV.map((no) => rawMeans[no])), 2),
+      OS: average(BLOCK_SCALES.OS),
+      OV: average(BLOCK_SCALES.OV),
+      SS: average(BLOCK_SCALES.SS),
+      SV: average(BLOCK_SCALES.SV),
     },
-    totalStress: roundHalfUp(totalStressRaw, 2),
-    totalRecovery: roundHalfUp(totalRecoveryRaw, 2),
-    balance: roundHalfUp(balanceRaw, 2),
+    totalStress: average(STRESS_SCALES),
+    totalRecovery: average(RECOVERY_SCALES),
+    balance: roundRatio(sumScales(RECOVERY_SCALES) * ns - sumScales(STRESS_SCALES) * nr, 4 * ns * nr, 2),
   };
 }
 
@@ -265,4 +265,12 @@ export function ageOnDate(birthDateIso: string, onDateIso: string): number {
 export function experienceYears(currentAge: number, startAge: number | null | undefined): number | null {
   if (startAge === null || startAge === undefined) return null;
   return currentAge - startAge;
+}
+
+export function recommendation(text: string, days: number) {
+  const rem10 = days % 10;
+  const rem100 = days % 100;
+  const word = rem10 === 1 && rem100 !== 11 ? "день"
+    : rem10 >= 2 && rem10 <= 4 && (rem100 < 12 || rem100 > 14) ? "дня" : "дней";
+  return text.replaceAll("{days}", String(days)).replaceAll("{day_word}", word);
 }

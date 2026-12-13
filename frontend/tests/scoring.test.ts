@@ -1,3 +1,4 @@
+import sharedScoring from "../../tests/fixtures/scoring.json";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
@@ -243,4 +244,17 @@ describe("Контрольные сценарии из раздела 9 ТЗ", (
       assert.equal(lower.includes(bad), false);
     }
   });
+});
+it("совпадает с общими контрольными примерами Python", () => {
+  for (const { dbp, pulse, value } of sharedScoring.kerdo) {
+    assert.equal(kerdoIndex(dbp, pulse), value);
+  }
+  for (const { baseline, answers, sleep, totals } of sharedScoring.restq) {
+    const input = Object.fromEntries(Array.from({ length: 77 }, (_, i) => [i + 1, baseline]));
+    const result = scoreRestq(Object.assign(input, answers));
+    assert.deepEqual(result.scales["12"], sleep);
+    assert.deepEqual({
+      ...result.blocks, total_stress: result.totalStress, total_recovery: result.totalRecovery, balance: result.balance,
+    }, totals);
+  }
 });
