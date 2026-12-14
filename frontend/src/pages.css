@@ -15,6 +15,25 @@
 .sport-page { display: grid; align-content: start; gap: 18px; max-width: 990px; }
 .sport-page h1 { font-size: clamp(1.65rem, 3.8vw, 2.5rem); }
 .sport-page-heading, .sport-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sport-picker { position: relative; display: grid; align-content: end; gap: 6px; min-width: 0; }
+.sport-picker-field { position: relative; }
+.sport-picker-field input { padding-inline-end: 40px; background: var(--sport-surface); }
+.sport-picker-clear { position: absolute; inset: 3px 4px 3px auto; display: grid; place-items: center; width: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+.sport-picker-clear:hover { background: var(--sport-subtle); }
+.sport-picker-popup { position: absolute; z-index: 4; inset: calc(100% + 4px) 0 auto; border: 1px solid var(--sport-border); border-radius: 10px; background: var(--sport-surface); box-shadow: 0 8px 18px #24134625; overflow: hidden; }
+.sport-picker-options { list-style: none; padding: 4px; margin: 0; max-height: 210px; overflow-y: auto; }
+.sport-picker-options li { display: grid; align-items: center; min-height: 42px; padding: 7px 10px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.sport-picker-options li:is(:hover, .sport-option-active, [aria-selected='true']) { background: var(--sport-subtle); }
+.sport-option-active { outline: 1px solid var(--sport-focus); outline-offset: -1px; }
+.sport-picker-empty { padding: 9px 12px 0; font-size: .875rem; color: var(--muted); }
+.sport-export-options { display: grid; gap: 12px; min-width: 0; }
+.sport-export-warning { align-items: flex-start; margin: 0; padding: 12px 14px; }
+.sport-export-warning svg { margin-top: .13em; }
+.sport-export-warning span { min-width: 0; }
+.sport-export-name { align-items: center; width: fit-content; min-height: 40px; }
+.sport-export-name input[type='checkbox'] { margin-block: 0; }
+.sport-export-actions .button { justify-content: center; }
+.sport-export-dates input { min-width: 0; }
 .sport-page-heading { justify-content: space-between; }
 .sport-fit { justify-self: start; }
 .sport-link { text-decoration: underline; text-underline-offset: .15em; }
@@ -54,12 +73,18 @@
 .sport-details summary { font-weight: 650; cursor: pointer; min-height: 32px; }
 .sport-details[open] > :is(h3, p, .sport-data-list, .sport-answer-list, .sport-table-wrap) { margin-top: 10px; }
 .sport-details li + li { margin-top: 5px; }
-.sport-history-chart svg { display: block; width: 100%; height: auto; }
-.sport-history-chart svg text { fill: currentColor; font: 14px system-ui, sans-serif; }
+.sport-history-chart { display: grid; gap: 10px; min-width: 0; }
+.sport-history-plot { position: relative; min-width: 0; }
+.sport-history-plot svg { display: block; width: 100%; height: auto; }
+.sport-history-y, .sport-history-x { position: absolute; color: var(--muted); font-size: clamp(.67rem, 1.5vw, .84rem); white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
+.sport-history-y { transform: translate(calc(-100% - 5px), -50%); }
+.sport-history-x { top: 84%; transform: translateX(-50%); }
+.sport-history-x.axis-start { transform: none; }
+.sport-history-x.axis-end { transform: translateX(-100%); }
 .sport-grid-line { stroke: var(--sport-border); stroke-width: 1; }
-.sport-legend { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-block: 4px 11px; font-size: .87rem; }
-.sport-legend li { display: flex; align-items: center; gap: 5px; }
-.sport-legend li span { width: 1.35em; border-top: 4px solid currentColor; }
+.sport-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: .875rem; }
+.sport-legend li { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.sport-legend li span { flex: 0 0 1.35em; border-top: 4px solid currentColor; }
 .sport-season-rest { fill: var(--sport-rest); background: var(--sport-rest); }
 .sport-season-preparation { fill: var(--sport-preparation); background: var(--sport-preparation); }
 .sport-season-camp { fill: var(--sport-camp); background: var(--sport-camp); }
@@ -154,6 +179,7 @@
   :root .workspace, .sport-page { min-width: 0; }
 }
 @media (max-width: 480px) {
+  .sport-export-actions > .button { flex: 1 1 100%; }
   :root .sidebar nav .nav-item { flex-direction: column; min-height: 46px; gap: 2px; padding: 4px 2px; font-size: .73rem; }
   :root .sidebar-bottom .nav-item { font-size: .75rem; }
   .sport-history-chart svg text { font-size: 16px; }

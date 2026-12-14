@@ -6,7 +6,8 @@ import ProfileForm from './ProfileForm.vue'
 import Questionnaire from './Questionnaire.vue'
 import TrendChart from './TrendChart.vue'
 import AssessmentResult from './AssessmentResult.vue'
-import { formatDate, formatDateTime, needsRestq, profileIdentity, seasons, submissionAnswers, type Answers, type Season } from './lib/forms'
+import AboutApplication from './AboutApplication.vue'
+import { assessmentDay, formatDate, formatDateTime, needsRestq, profileIdentity, seasons, steps, submissionAnswers, type Answers, type Season } from './lib/forms'
 import { localResult, messageFor, useSession, type Result } from './lib/session'
 import type { ProfilePayload } from './api/client'
 import RestqForm from './RestqForm.vue'
@@ -16,14 +17,15 @@ import ExportPage from './ExportPage.vue'
 import HelpPage from './HelpPage.vue'
 import SettingsPage from './SettingsPage.vue'
 import PinGate from './PinGate.vue'
-import { reportHints, resultReport, restqRequired } from './lib/restq'
+import { reportHints, resultReport } from './lib/restq'
 import { useAppearance } from './lib/appearance'
 import { usePin } from './lib/pin'
+import dashboardPhoto from './assets/dashboard-runner.jpg'
 
 const pages = ['welcome', 'register', 'login', 'home', 'profile', 'assessment', 'result', 'history', 'export', 'help', 'settings'] as const
 type Page = typeof pages[number]
 const session = useSession()
-const { api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, online, status, syncError, accountReady } = session
+const { api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, status, syncError, accountReady, resumableDrafts, draftsReady } = session
 const signedIn = computed(() => Boolean(user.value))
 const appearance = useAppearance()
 const pin = usePin(user)
@@ -36,6 +38,9 @@ const preliminary = ref(false)
 const main = ref<HTMLElement>()
 const showLogout = ref(false)
 const confirmDiscard = ref(false)
+const draftCleanup = ref<{ keep: string; drafts: { client_uuid: string; updatedAt: number }[] }>()
+const draftCleanupError = ref('')
+const draftCleanupNotice = ref('')
 const exportReturn = ref<'history' | 'settings'>('history')
 const viewedPending = computed(() => queue.value.find(row => row.request.client_uuid === (result.value || lastResult.value)?.client_uuid))
 const mobilePages = ['home', 'history', 'profile', 'help']
@@ -56,9 +61,25 @@ const avatarInitials = computed(() => profileIdentity(
 ).initials)
 const assessmentLabel = computed(() => {
   if (!profile.value.is_complete) return 'Заполнить профиль'
-  return draft.value ? 'Продолжить самооценку' : 'Пройти самооценку'
+  return resumableDrafts.value.length ? 'Продолжить самооценку' : 'Пройти самооценку'
 })
-const latest = computed(() => home.value?.last_assessment)
+const dashboardDrafts = computed(() => draftsReady.value
+  ? resumableDrafts.value.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+  : [])
+const dashboardDraft = computed(() => dashboardDrafts.value[0])
+const additionalDrafts = computed(() => dashboardDrafts.value.slice(1))
+const latest = computed(() => {
+  const saved = home.value?.last_assessment
+  const queued = queue.value.at(-1)
+  const local = queued?.result ?? lastCompleted.value
+  if (!local || (saved && Date.parse(local.filled_at) < Date.parse(saved.filled_at))) return saved
+  return { id: local.id, client_uuid: local.client_uuid, filled_at: local.filled_at,
+    local_date: local.local_date, filled_timezone: local.filled_timezone, red_flag: local.red_flag, urgent: local.urgent, reasons: local.result.reasons }
+})
+const previousDay = computed(() => home.value?.last_assessment ? assessmentDay(home.value.last_assessment) : undefined)
+const trendEntries = computed(() => (home.value?.tolerance_6m || []).map(entry => ({
+  date: entry.local_date || entry.date, tolerance: entry.tolerance,
+})))
 const reasonsOpen = ref(false)
 const reasonsButton = ref<HTMLButtonElement>()
 const reasonsHeading = ref<HTMLElement>()
@@ -90,6 +111,12 @@ const navItems = [
   { id: 'help', label: 'Справка', icon: 'info' },
   { id: 'settings', label: 'Настройки', icon: 'shield' },
 ] as const
+const dashboardLinks = [
+  { id: 'history', label: 'История', description: 'Записи и динамика', icon: 'trend', tone: 'purple' },
+  { id: 'export', label: 'Выгрузить в Excel', description: 'Файл за выбранный период', icon: 'download', tone: 'mint' },
+  { id: 'help', label: 'Как измерить давление и пульс', description: 'Инструкция с рисунком', icon: 'pulse', tone: 'peach' },
+  { id: 'settings', label: 'Настройки', description: 'Напоминания и оформление', icon: 'shield', tone: 'purple' },
+] as const
 
 function go(next: Page) {
   page.value = next
@@ -97,6 +124,9 @@ function go(next: Page) {
   if (location.hash !== hash) history.pushState(null, '', hash)
   error.value = ''
   confirmDiscard.value = false
+  draftCleanup.value = undefined
+  draftCleanupError.value = ''
+  draftCleanupNotice.value = ''
 }
 
 window.addEventListener('popstate', () => { page.value = pageFromHash() || (signedIn.value ? 'home' : 'welcome'); error.value = '' })
@@ -126,6 +156,33 @@ async function setSeason(event: Event) {
 function openExport(from: typeof exportReturn.value) {
   exportReturn.value = from
   go('export')
+}
+
+function confirmOlderDraftDeletion() {
+  const keep = dashboardDraft.value
+  if (!keep || !additionalDrafts.value.length) return
+  draftCleanupError.value = ''
+  draftCleanupNotice.value = ''
+  draftCleanup.value = {
+    keep: keep.client_uuid,
+    drafts: additionalDrafts.value.map(({ client_uuid, updatedAt }) => ({ client_uuid, updatedAt })),
+  }
+}
+
+async function deleteOlderDrafts() {
+  const cleanup = draftCleanup.value
+  if (!cleanup || busy.value) return
+  draftCleanup.value = undefined
+  if (dashboardDraft.value?.client_uuid !== cleanup.keep) {
+    draftCleanupError.value = 'Список черновиков изменился. Проверьте даты и повторите удаление.'
+    return
+  }
+  busy.value = true
+  try {
+    await session.deleteOlderDrafts(cleanup.keep, cleanup.drafts)
+    draftCleanupNotice.value = 'Старые черновики удалены.'
+  } catch (failure) { draftCleanupError.value = messageFor(failure) }
+  finally { busy.value = false }
 }
 
 function recoverPending() {
@@ -179,8 +236,9 @@ async function saveProfile(data: ProfilePayload) {
   finally { busy.value = false }
 }
 
-async function openAssessment() {
+async function openAssessment({ fresh = false, uid }: { fresh?: boolean; uid?: string } = {}) {
   if (!profile.value.is_complete) { go('profile'); return }
+  if (!draftsReady.value) return
   if (!settings.value && online.value) {
     busy.value = true
     try { await session.refreshSettings() }
@@ -189,6 +247,8 @@ async function openAssessment() {
   }
   if (!settings.value) { error.value = 'Для начала анкеты нужно загрузить настройки с сервера.'; return }
   if (draft.value && draft.value.expiresAt <= Date.now()) session.expireDraft()
+  if (fresh) session.startNewDraft()
+  else if (uid ?? resumableDrafts.value[0]?.client_uuid) session.selectDraft(uid ?? resumableDrafts.value[0].client_uuid)
   go('assessment')
 }
 
@@ -196,9 +256,7 @@ async function finish(answers: Answers) {
   const cfg = activeSettings.value
   if (!cfg || busy.value) return
   error.value = ''
-  const payload = submissionAnswers(answers)
-  const requiresRestq = restqRequired(answers.tolerance, cfg.thresholds.tolerance_flag_max)
-  if (!requiresRestq) delete payload.restq
+  const payload = submissionAnswers(answers, cfg)
   if (needsRestq(answers, cfg)) {
     preliminary.value = true
     result.value = localResult({ client_uuid: draft.value!.client_uuid, answers: payload }, cfg)
@@ -216,15 +274,21 @@ async function finish(answers: Answers) {
 
 async function openResult() {
   if (!latest.value || busy.value) return
+  if (latest.value.client_uuid && queue.value.some(row => row.request.client_uuid === latest.value?.client_uuid)) {
+    showQueued(latest.value.client_uuid)
+    return
+  }
+  const id = latest.value.id
+  if (!id) return
   busy.value = true
   error.value = ''
   try {
     preliminary.value = false
     if (!online.value) {
-      if (!lastResult.value || lastResult.value.id !== latest.value.id) { error.value = 'Для просмотра записи понадобится подключение к сети.'; return }
-      result.value = lastResult.value
+      if (!lastCompleted.value || lastCompleted.value.id !== id) { error.value = 'Для просмотра записи понадобится подключение к сети.'; return }
+      result.value = lastCompleted.value
     } else {
-      result.value = await api.getAssessmentDetail(latest.value.id) as unknown as Result
+      result.value = await api.getAssessmentDetail(id) as unknown as Result
     }
     go('result')
   } catch (failure) { error.value = messageFor(failure) }
@@ -266,9 +330,12 @@ async function exit() {
     </header>
     <main ref="main" tabindex="-1" class="public-main">
       <Transition name="page" mode="out-in">
-        <section v-if="effectivePage === 'welcome'" key="welcome" class="public-hero hero">
-          <div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Дневник спортсмена</span><h1>Самоконтроль<br />спортсмена</h1><p>Оценивайте самочувствие, следите за переносимостью нагрузки и замечайте изменения на протяжении сезона.</p><button class="button light" @click="go('register')">Создать аккаунт</button><p class="age-note">Для спортсменов от 18 лет</p></div>
-        </section>
+        <div v-if="effectivePage === 'welcome'" key="welcome" class="public-landing">
+          <section class="public-hero hero">
+            <div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Дневник спортсмена</span><h1>Самоконтроль<br />спортсмена</h1><button class="button light" @click="go('register')">Создать аккаунт</button><p class="age-note">Для спортсменов от 18 лет</p></div>
+          </section>
+          <AboutApplication :about="settings?.texts.about" />
+        </div>
         <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" :api="api" />
         <AuthForm v-else :key="effectivePage" :api="api" :registration="effectivePage === 'register'" @authenticated="authenticated" />
       </Transition>
@@ -325,13 +392,27 @@ async function exit() {
       <Transition v-else name="page" mode="out-in">
         <section v-if="effectivePage === 'home'" key="home" class="dashboard">
           <div class="dashboard-heading"><h1>{{ profile.first_name || home?.first_name ? `Привет, ${profile.first_name || home?.first_name}!` : 'Самоконтроль спортсмена' }}</h1><p>Ваше самочувствие и тренировочный сезон</p></div>
-          <section class="hero dashboard-hero"><div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Самоконтроль</span><h2>{{ draft ? 'Продолжите самооценку' : 'Проверьте своё самочувствие' }}</h2><p>Ответьте на вопросы о тренировках, восстановлении и самочувствии.</p><button class="button light" :disabled="busy" @click="openAssessment"><Icon name="clipboard" :size="18" />{{ assessmentLabel }}</button></div></section>
+          <section class="dashboard-hero" aria-labelledby="dashboard-assessment">
+            <img class="dashboard-photo" :src="dashboardPhoto" alt="" width="1536" height="1024" fetchpriority="high" />
+            <div class="dashboard-hero-content">
+              <span v-if="dashboardDraft" class="dashboard-hero-status"><Icon name="clock" :size="16" /> Раздел {{ dashboardDraft.step }} из {{ steps.length }}</span>
+              <h2 id="dashboard-assessment" v-if="dashboardDraft">Продолжите <span>самооценку</span></h2>
+              <h2 id="dashboard-assessment" v-else-if="latest">Проверьте своё <span>самочувствие</span></h2>
+              <h2 id="dashboard-assessment" v-else>Первая <span>самооценка</span></h2>
+              <p v-if="dashboardDraft">Черновик от <time :datetime="dashboardDraft.started_at">{{ formatDateTime(dashboardDraft.started_at) }}</time></p>
+              <p v-else-if="!profile.is_complete">Заполните профиль, чтобы пройти первую самооценку.</p>
+              <p v-else-if="!latest">Пройдите первую самооценку, чтобы получить результат и увидеть динамику.</p>
+              <p v-else>Ответьте на вопросы о тренировках, восстановлении и самочувствии.</p>
+              <div class="dashboard-hero-actions">
+                <button class="button light" :disabled="busy || !draftsReady" @click="openAssessment({ uid: dashboardDraft?.client_uuid })">
+                  <Icon name="clipboard" :size="19" />{{ draftsReady ? assessmentLabel : 'Загружаем самооценки…' }}<Icon name="chevron" :size="16" />
+                </button>
+                <button v-if="dashboardDraft && profile.is_complete" class="button hero-secondary" :disabled="busy" @click="openAssessment({ fresh: true })">Начать новую самооценку</button>
+              </div>
+            </div>
+          </section>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <div v-if="session.otherDrafts.value.length" class="sport-options">
-            <button v-for="other in session.otherDrafts.value" :key="other.client_uuid" class="button secondary"
-              @click="session.selectDraft(other.client_uuid); openAssessment()">Черновик от {{ formatDateTime(other.started_at) }}</button>
-          </div>
-          <div class="dashboard-overview">
+          <div v-if="latest" class="dashboard-overview">
             <div class="metric-grid">
               <article class="surface metric metric-latest" aria-labelledby="latest-assessment">
                 <header class="metric-header">
@@ -339,12 +420,12 @@ async function exit() {
                   <h2 class="metric-label" id="latest-assessment">Последняя самооценка</h2>
                 </header>
                 <div class="metric-body">
-                  <p class="metric-value">{{ latest ? formatDate(latest.filled_at) : 'Записей пока нет' }}</p>
-                  <p v-if="latest" class="sport-record-status" :data-status="latest.urgent ? 'urgent' : latest.red_flag ? 'attention' : 'normal'">
+                  <p class="metric-value">{{ formatDate(assessmentDay(latest)) }}</p>
+                  <p class="sport-record-status" :data-status="latest.urgent ? 'urgent' : latest.red_flag ? 'attention' : 'normal'">
                     {{ latest.urgent ? 'Требуется срочная помощь' : latest.red_flag ? 'Рекомендовано обратиться к врачу' : 'По ответам тревожных признаков не выявлено' }}
                   </p>
                 </div>
-                <div v-if="latest" class="metric-actions">
+                <div class="metric-actions">
                   <button class="text-button metric-action" :disabled="busy" @click="openResult">Посмотреть результат</button>
                   <button v-if="latest.reasons?.length" ref="reasonsButton" class="text-button metric-action metric-toggle"
                     :aria-expanded="reasonsOpen" aria-controls="assessment-reasons" @click="toggleReasons">
@@ -389,20 +470,54 @@ async function exit() {
               <ul><li v-for="reason in latest.reasons" :key="reason">{{ reason }}</li></ul>
             </section>
           </div>
-          <nav class="dashboard-links" aria-label="Быстрые действия">
-            <a class="button secondary" href="#history" @click.prevent="go('history')">История</a>
-            <a class="button secondary" href="#export" @click.prevent="openExport('history')">Выгрузить в Excel</a>
-            <a class="button secondary" href="#help" @click.prevent="go('help')">Как измерить давление и пульс</a>
-            <a class="button secondary" href="#settings" @click.prevent="go('settings')">Настройки</a>
-          </nav>
-          <TrendChart :entries="home?.tolerance_6m || []" />
+          <div class="dashboard-tools">
+            <details v-if="additionalDrafts.length" class="dashboard-drafts">
+              <summary>Другие черновики ({{ additionalDrafts.length }})<Icon name="chevron" :size="16" /></summary>
+              <ul>
+                <li v-for="other in additionalDrafts" :key="other.client_uuid">
+                  <button type="button" class="surface dashboard-tile" :disabled="busy" @click="openAssessment({ uid: other.client_uuid })">
+                    <span class="icon-tile purple"><Icon name="clipboard" /></span>
+                    <span>
+                      <strong><time :datetime="other.started_at">{{ formatDateTime(other.started_at) }}</time></strong>
+                      <small>Раздел {{ other.step }} из {{ steps.length }} · {{ steps[other.step - 1]?.title || 'Самооценка' }}</small>
+                    </span>
+                    <Icon name="chevron" :size="16" />
+                  </button>
+                </li>
+              </ul>
+              <div v-if="draftCleanup" class="draft-cleanup" role="group" aria-labelledby="draft-cleanup-confirmation">
+                <p id="draft-cleanup-confirmation">Удалить старые черновики ({{ draftCleanup.drafts.length }})? Последний черновик останется. Удалённые ответы нельзя восстановить.</p>
+                <div class="sport-options">
+                  <button type="button" class="button secondary" @click="draftCleanup = undefined">Отмена</button>
+                  <button type="button" class="button sport-danger" :disabled="busy || !online || !session.authenticated.value" @click="deleteOlderDrafts">Удалить черновики</button>
+                </div>
+              </div>
+              <button v-else type="button" class="button secondary draft-cleanup-trigger" :disabled="busy || !online || !session.authenticated.value" @click="confirmOlderDraftDeletion">Удалить старые черновики</button>
+              <p v-if="!online" class="muted draft-cleanup-message">Для удаления черновиков подключитесь к сети.</p>
+            </details>
+            <p v-if="draftCleanupError" class="error" role="alert">{{ draftCleanupError }}</p>
+            <p v-if="draftCleanupNotice" class="muted" role="status">{{ draftCleanupNotice }}</p>
+            <nav class="dashboard-links" aria-labelledby="dashboard-actions">
+              <h2 id="dashboard-actions">Быстрые действия</h2>
+              <ul>
+                <li v-for="link in dashboardLinks" :key="link.id">
+                  <a class="surface dashboard-tile" :href="`#${link.id}`" @click.prevent="link.id === 'export' ? openExport('history') : go(link.id)">
+                    <span class="icon-tile" :class="link.tone"><Icon :name="link.icon" /></span>
+                    <span><strong>{{ link.label }}</strong><small>{{ link.description }}</small></span>
+                    <Icon name="chevron" :size="16" />
+                  </a>
+                </li>
+              </ul>
+            </nav>
+          </div>
+          <TrendChart v-if="latest" :entries="trendEntries" />
         </section>
         <ProfileForm v-else-if="effectivePage === 'profile'" key="profile" :profile="profile" :sports="sports" :busy="busy" :error="error" :offline="!online || !session.authenticated.value" @save="saveProfile" />
-        <Questionnaire v-else-if="effectivePage === 'assessment' && activeSettings" key="assessment" :profile="profile" :draft="draft" :settings="activeSettings" :previous-day="home?.last_assessment?.filled_at" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')">
+        <Questionnaire v-else-if="effectivePage === 'assessment' && activeSettings" key="assessment" :profile="profile" :draft="draft" :settings="activeSettings" :previous-day="previousDay" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')">
           <template #restq="{ current, save }"><RestqForm :current="current" :busy="busy" @save="save" /></template>
         </Questionnaire>
         <HistoryPage v-else-if="effectivePage === 'history'" key="history" :api="api" :assessment-label="assessmentLabel"
-          :assessment-busy="busy" @assessment="openAssessment" @export="openExport('history')" />
+          :assessment-busy="busy || !draftsReady" @assessment="openAssessment()" @export="openExport('history')" />
         <ExportPage v-else-if="effectivePage === 'export'" key="export" :api="api" @back="go(exportReturn)" />
         <HelpPage v-else-if="effectivePage === 'help'" key="help" :settings="settings" :api="api" />
         <SettingsPage v-else-if="effectivePage === 'settings'" key="settings" :api="api" :appearance="appearance" :pin="pin" :account-deleted="accountDeleted" :pending="queue.length" @export="openExport('settings')" />

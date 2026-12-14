@@ -89,6 +89,16 @@ export function kerdoClass(value: number, low = -15, high = 15): KerdoClass {
   return "balance";
 }
 
+export function kerdoReading(
+  pressure: { dbp: number; pulse: number | null } | null,
+  cfg: { thresholds: Pick<SettingsConfig['thresholds'], 'kerdo_low' | 'kerdo_high'>; texts: { kerdo: Record<KerdoClass, { title: string; text: string }> } },
+) {
+  if (!pressure?.pulse) return null;
+  const value = kerdoIndex(pressure.dbp, pressure.pulse);
+  const classification = kerdoClass(value, cfg.thresholds.kerdo_low, cfg.thresholds.kerdo_high);
+  return { value, ...cfg.texts.kerdo[classification] };
+}
+
 export function isElevatedPressure(
   sbp: number, dbp: number, thresholds: Pick<SettingsConfig["thresholds"], "sbp_max" | "dbp_max">,
 ): boolean {

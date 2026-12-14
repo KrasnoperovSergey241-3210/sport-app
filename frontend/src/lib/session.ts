@@ -1,7 +1,7 @@
 import { computed, ref, toRaw } from 'vue'
 import { ApiError, SportApiClient, type AssessmentCompleteRequest, type ProfilePayload, type SportItem, type TokenStorage } from '../api/client'
-import { evaluateAssessment, kerdoClass, kerdoIndex, nextDueDays, recommendation, type SettingsConfig } from './scoring'
-import { localDay, type Answers, type Season } from './forms'
+import { evaluateAssessment, kerdoReading, nextDueDays, recommendation, type SettingsConfig } from './scoring'
+import { assessmentDay, dateKey, localDay, type Answers, type Season } from './forms'
 import { readOffline, readOfflineGroup, removeOffline, saveOffline } from './offlineStorage'
 import { disconnectPush } from './webPush'
 
@@ -21,6 +21,7 @@ export interface Result {
   urgent: boolean
   filled_at: string
   local_date?: string | null
+  filled_timezone?: string
   result: {
     urgent_message: string | null
     summary: string
@@ -39,9 +40,9 @@ export interface Result {
 interface Home {
   first_name: string
   season_period?: Season
-  last_assessment: { id: string; filled_at: string; red_flag: boolean; urgent: boolean; reasons: string[] } | null
+  last_assessment: { id: string; client_uuid?: string; filled_at: string; local_date?: string | null; filled_timezone?: string; red_flag: boolean; urgent: boolean; reasons: string[] } | null
   next_assessment: { date: string; days_left: number; overdue: boolean } | null
-  tolerance_6m: { date: string; tolerance: number }[]
+  tolerance_6m: { date: string; local_date?: string; tolerance: number }[]
 }
 
 interface AssessmentContext {
@@ -110,14 +111,12 @@ export function localResult(payload: AssessmentCompleteRequest, cfg: PublicSetti
   const evaluation = evaluateAssessment(payload.answers, cfg)
   const bp = payload.answers.bp as { measured?: boolean; sbp: number; dbp: number; pulse: number } | undefined
   const pressure = bp?.measured ? { sbp: bp.sbp, dbp: bp.dbp, pulse: bp.pulse } : null
-  const kerdo = pressure ? kerdoIndex(pressure.dbp, pressure.pulse) : null
-  const classification = kerdo === null ? null : kerdoClass(kerdo, cfg.thresholds.kerdo_low, cfg.thresholds.kerdo_high)
   const day = localDay(new Date(payload.filled_at || Date.now()), payload.timezone)
   const date = new Date(day + 'T12:00:00Z')
   const days = nextDueDays(evaluation.redFlag, evaluation.urgent, cfg)
   date.setUTCDate(date.getUTCDate() + days)
   return {
-    red_flag: evaluation.redFlag, urgent: evaluation.urgent, local_date: day, filled_at: payload.filled_at || new Date().toISOString(),
+    red_flag: evaluation.redFlag, urgent: evaluation.urgent, local_date: day, filled_timezone: payload.timezone, filled_at: payload.filled_at || new Date().toISOString(),
     result: {
       urgent_message: evaluation.urgent ? cfg.texts.urgent : null,
       summary: recommendation(evaluation.redFlag ? cfg.texts.flag : cfg.texts.ok, days),
@@ -126,7 +125,7 @@ export function localResult(payload: AssessmentCompleteRequest, cfg: PublicSetti
       blood_pressure: pressure,
       blood_pressure_elevated: pressure ? evaluation.reasons.some(reason => reason.code === 'bp') : null,
       blood_pressure_limits: pressure ? { sbp_max: cfg.thresholds.sbp_max, dbp_max: cfg.thresholds.dbp_max } : null,
-      kerdo: kerdo !== null && classification ? { value: kerdo, ...cfg.texts.kerdo[classification] } : null,
+      kerdo: kerdoReading(pressure, cfg),
       restq_hints: payload.answers.restq ? cfg.texts.restq_hints : undefined,
       disclaimer: cfg.texts.disclaimer, next_due_date: date.toISOString().slice(0, 10),
     },
@@ -143,6 +142,7 @@ interface AccountCache {
   profile: ProfilePayload
   home: Home | null
   sports: SportItem[]
+  lastCompleted?: Result | null
 }
 
 export function useSession() {
@@ -167,10 +167,16 @@ export function useSession() {
   const queueErrors = ref<Record<string, string>>({})
   const pending = computed(() => queue.value[0]?.request ?? null)
   const lastResult = ref<Result | null>(null)
+  const lastCompleted = ref<Result | null>(null)
+  const closedDraftIds = new Set<string>()
   const online = ref(navigator.onLine)
   const status = ref('')
   const syncError = ref('')
   const accountReady = ref(false)
+  const draftsReady = ref(false)
+  const resumableDrafts = computed(() => [draft.value, ...otherDrafts.value].filter((candidate): candidate is Draft =>
+    Boolean(candidate && candidate.expiresAt > Date.now() && !isClosedDraft(candidate.client_uuid)),
+  ))
   const activeSettings = computed(() => draft.value?.context?.settings ?? settings.value)
   let settingsVersion = 0
   let rulesContext: string | undefined
@@ -214,6 +220,7 @@ export function useSession() {
     localRestored = false
     clearTimeout(draftTimer)
     accountReady.value = false
+    draftsReady.value = false
     profile.value = {}
     home.value = null
     sports.value = []
@@ -222,6 +229,8 @@ export function useSession() {
     otherDrafts.value = []
     queueErrors.value = {}
     lastResult.value = null
+    lastCompleted.value = null
+    closedDraftIds.clear()
     status.value = ''
     syncError.value = ''
   }
@@ -253,16 +262,18 @@ export function useSession() {
       }
       if (savedDraft) await removeOffline(`${account}:draft`)
       queue.value = savedQueue.sort((a, b) => String(a.request.filled_at).localeCompare(String(b.request.filled_at)))
-      const queuedIds = new Set(queue.value.map(row => row.request.client_uuid))
+      lastCompleted.value = cache?.lastCompleted ?? null
+      if (lastCompleted.value?.client_uuid) closedDraftIds.add(lastCompleted.value.client_uuid)
+      if (cache?.home?.last_assessment?.client_uuid) closedDraftIds.add(cache.home.last_assessment.client_uuid)
       const live: Draft[] = []
       for (const candidate of drafts.sort((a, b) => b.updatedAt - a.updatedAt)) {
-        if (candidate.expiresAt <= Date.now() || queuedIds.has(candidate.client_uuid)) {
+        if (candidate.expiresAt <= Date.now() || isClosedDraft(candidate.client_uuid)) {
           await removeOffline(`${account}:draft:${candidate.client_uuid}`)
         } else live.push(candidate)
       }
       draft.value = live.shift() ?? null
       otherDrafts.value = live
-      lastResult.value = queue.value.at(-1)?.result ?? null
+      lastResult.value = queue.value.at(-1)?.result ?? lastCompleted.value
       if (cache) {
         profile.value = cache.profile
         home.value = cache.home
@@ -280,11 +291,13 @@ export function useSession() {
       localRestored = true
     } catch {
       syncError.value = 'Локальные данные не удалось открыть. Проверьте настройки хранилища браузера.'
+    } finally {
+      if (user.value === account && (!online.value || !authenticated.value)) draftsReady.value = true
     }
   }
 
   async function cacheAccount(account: string) {
-    await saveOffline(`${account}:cache`, snapshot({ profile: profile.value, home: home.value, sports: sports.value }))
+    await saveOffline(`${account}:cache`, snapshot({ profile: profile.value, home: home.value, sports: sports.value, lastCompleted: lastCompleted.value }))
   }
 
   async function refreshHome() {
@@ -294,6 +307,7 @@ export function useSession() {
     if (user.value !== account) return
     profile.value = profileData
     home.value = homeData as unknown as Home
+    if (home.value.last_assessment?.client_uuid) retireDraft(account, home.value.last_assessment.client_uuid)
     accountReady.value = true
     await cacheAccount(account).catch(() => {})
   }
@@ -313,32 +327,104 @@ export function useSession() {
   async function loadAccount() {
     const account = user.value
     if (!account || !online.value || !authenticated.value) return
-    await Promise.allSettled([refreshSettings(), refreshHome(), api.getSports().then(async items => {
-      if (user.value !== account) return
-      sports.value = items
-      if (accountReady.value) await cacheAccount(account)
-    })])
-    if (user.value !== account) return
-    await synchronize()
-    if (draft.value?.dirty) return
+    draftsReady.value = false
     try {
-      const remote = await api.getDraft()
-      if (user.value !== account || draft.value?.dirty) return
+      await Promise.allSettled([refreshSettings(), refreshHome(), api.getSports().then(async items => {
+        if (user.value !== account) return
+        sports.value = items
+        if (accountReady.value) await cacheAccount(account)
+      })])
+      if (user.value !== account) return
+      await synchronize()
+      await reconcileDrafts(account)
+    } finally {
+      if (user.value === account) draftsReady.value = true
+    }
+  }
+
+  function isClosedDraft(uid: string) {
+    return closedDraftIds.has(uid) || queue.value.some(row => row.request.client_uuid === uid)
+  }
+
+  function removeDraft(account: string, uid: string) {
+    if (user.value === account) {
+      closedDraftIds.add(uid)
+      if (draft.value?.client_uuid === uid) {
+        clearTimeout(draftTimer)
+        draft.value = null
+        status.value = ''
+      }
+      otherDrafts.value = otherDrafts.value.filter(item => item.client_uuid !== uid)
+    }
+    const removal = draftWrites.then(() => removeOffline(`${account}:draft:${uid}`))
+    draftWrites = removal.catch(() => {})
+    return removal
+  }
+
+  function retireDraft(account: string, uid: string) {
+    void removeDraft(account, uid).catch(() => {})
+  }
+
+  async function deleteOlderDrafts(keepUid: string, confirmedDrafts: readonly { client_uuid: string; updatedAt: number }[]) {
+    const account = user.value
+    if (!account || !online.value || !authenticated.value) {
+      throw new ApiError({ status: 400, code: 'offline', detail: 'Подключитесь к сети, чтобы удалить старые черновики.' })
+    }
+
+    await draftRequest
+    for (const confirmed of confirmedDrafts) {
+      if (user.value !== account) return
+      const keep = resumableDrafts.value.find(item => item.client_uuid === keepUid)
+      const candidate = resumableDrafts.value.find(item => item.client_uuid === confirmed.client_uuid)
+      if (!candidate || candidate.client_uuid === keepUid) continue
+      if (!keep || candidate.updatedAt !== confirmed.updatedAt || candidate.updatedAt > keep.updatedAt) {
+        throw new ApiError({ status: 409, code: 'draft_conflict', detail: 'Список черновиков изменился. Проверьте даты и повторите удаление.' })
+      }
+
+      if (draft.value?.client_uuid === candidate.client_uuid) clearTimeout(draftTimer)
+      await api.deleteDraft(candidate.client_uuid, candidate.serverRevision)
+      await removeDraft(account, candidate.client_uuid).catch(() => {
+        throw new ApiError({ status: 400, code: 'storage', detail: 'Сервер удалил черновик, но браузер не смог удалить копию на устройстве.' })
+      })
+    }
+  }
+
+  async function reconcileDrafts(account: string) {
+    const remote = await api.getDraft().catch((error: unknown) => {
+      if (!(error instanceof ApiError && error.status === 404) && user.value === account) syncError.value ||= messageFor(error)
+      return null
+    })
+    if (user.value !== account) return
+
+    const starts = resumableDrafts.value.map(item => Date.parse(item.started_at))
+    if (remote?.data.client_uuid) starts.push(Date.parse(String(remote.data.started_at || remote.updated_at)))
+    if (starts.length) {
+      // Include the previous local day to cover records filled in another time zone.
+      const earliest = Math.min(...starts.filter(Number.isFinite))
+      const from = Number.isFinite(earliest) ? dateKey(new Date(earliest - 86_400_000)) : undefined
+      const candidates = new Set([...resumableDrafts.value.map(item => item.client_uuid), String(remote?.data.client_uuid ?? '')])
+      const records = await api.getAssessments({ from }).catch(() => [])
+      if (user.value !== account) return
+      for (const row of records) {
+        if (typeof row.client_uuid === 'string' && candidates.has(row.client_uuid)) retireDraft(account, row.client_uuid)
+      }
+    }
+    if (remote) {
       const { step, client_uuid, started_at, context, ...answers } = remote.data
       const updatedAt = Date.parse(remote.updated_at)
-      if (client_uuid && !queue.value.some(row => row.request.client_uuid === client_uuid) &&
-          updatedAt >= (draft.value?.updatedAt ?? 0)) {
-        if (draft.value && draft.value.client_uuid !== client_uuid) otherDrafts.value.push(draft.value)
-        draft.value = {
-          step: Math.max(1, Math.min(8, Number(step) || 1)), client_uuid: String(client_uuid),
-          started_at: String(started_at || remote.updated_at), answers: answers as Partial<Answers>,
-          context: context as AssessmentContext | undefined,
-          updatedAt, expiresAt: Date.parse(remote.expires_at), dirty: false, serverRevision: remote.updated_at,
-        }
-        persistDraft(account, draft.value)
+      const uid = String(client_uuid ?? '')
+      const local = [draft.value, ...otherDrafts.value].find(item => item?.client_uuid === uid)
+      const expiresAt = Date.parse(remote.expires_at)
+      if (!uid || isClosedDraft(uid) || !(expiresAt > Date.now()) || local?.dirty || (local && updatedAt < local.updatedAt)) return
+      const restored: Draft = {
+        step: Math.max(1, Math.min(8, Number(step) || 1)), client_uuid: uid,
+        started_at: String(started_at || remote.updated_at), answers: answers as Partial<Answers>,
+        context: context as AssessmentContext | undefined,
+        updatedAt, expiresAt, dirty: false, serverRevision: remote.updated_at,
       }
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 404)) syncError.value ||= messageFor(error)
+      if (draft.value?.client_uuid === uid) draft.value = restored
+      else otherDrafts.value = [restored, ...otherDrafts.value.filter(item => item.client_uuid !== uid)]
+      persistDraft(account, restored)
     }
   }
 
@@ -372,14 +458,14 @@ export function useSession() {
     })
   }
 
-  function saveDraft(answers: Answers, step: number): Draft {
-    const current = draft.value && draft.value.expiresAt > Date.now() ? draft.value : null
+  function saveDraft(answers: Partial<Answers>, step: number): Draft {
+    const current = draft.value && !isClosedDraft(draft.value.client_uuid) && draft.value.expiresAt > Date.now() ? draft.value : null
     const cfg = settings.value ?? current?.context?.settings
     const context = current?.context ?? (cfg && {
       settings: snapshot(cfg), settingsVersion: current ? 0 : settingsVersion, rulesContext: current ? undefined : rulesContext,
       formVersion: current ? 1 : formVersion,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      profileContext: profile.value.assessment_context, previousDay: home.value?.last_assessment?.filled_at,
+      profileContext: profile.value.assessment_context, previousDay: home.value?.last_assessment ? assessmentDay(home.value.last_assessment) : undefined,
     }) ?? undefined
     const value: Draft = {
       context, serverRevision: current?.serverRevision,
@@ -400,7 +486,7 @@ export function useSession() {
     if (draftRequest) return draftRequest
     const current = draft.value
     const account = user.value
-    if (!current?.dirty || !account || !online.value || !authenticated.value || current.expiresAt <= Date.now()) return
+    if (!current?.dirty || !account || !online.value || !authenticated.value || current.expiresAt <= Date.now() || isClosedDraft(current.client_uuid)) return
     const { answers, step, client_uuid, started_at, context } = current
     draftRequest = (async () => {
       try {
@@ -415,7 +501,10 @@ export function useSession() {
           persistDraft(account, latest)
         }
       } catch (error) {
-        if (error instanceof ApiError && error.status === 409) syncError.value = messageFor(error)
+        if (user.value === account && error instanceof ApiError) {
+          if (error.code === 'draft_completed') retireDraft(account, client_uuid)
+          else if (error.status === 409) syncError.value = messageFor(error)
+        }
       }
     })()
     try { await draftRequest } finally { draftRequest = undefined }
@@ -434,12 +523,21 @@ export function useSession() {
   }
 
   function selectDraft(uid: string) {
-    const next = otherDrafts.value.find(item => item.client_uuid === uid)
-    if (!next || next.expiresAt <= Date.now()) return
+    if (draft.value?.client_uuid === uid) return
+    const next = resumableDrafts.value.find(item => item.client_uuid === uid)
+    if (!next) return
+    clearTimeout(draftTimer)
     if (draft.value) otherDrafts.value.push(draft.value)
     otherDrafts.value = otherDrafts.value.filter(item => item.client_uuid !== uid)
     draft.value = next
     status.value = 'Черновик сохранён на устройстве'
+  }
+
+  function startNewDraft() {
+    clearTimeout(draftTimer)
+    if (draft.value && resumableDrafts.value.includes(draft.value)) otherDrafts.value.unshift(draft.value)
+    draft.value = null
+    status.value = ''
   }
 
   function copyPending(uid: string) {
@@ -486,7 +584,8 @@ export function useSession() {
           if (user.value !== account) break
           queue.value = queue.value.filter(row => row.request.client_uuid !== uid)
           delete queueErrors.value[uid]
-          lastResult.value = { ...result, client_uuid: uid }
+          retireDraft(account, uid)
+          lastResult.value = lastCompleted.value = { ...result, client_uuid: uid }
           sent = true
         } catch (error) {
           queueErrors.value[uid] = messageFor(error)
@@ -496,7 +595,7 @@ export function useSession() {
       }
       if (user.value !== account) return
       syncError.value = failure
-      if (sent) await refreshHome().catch(() => {})
+      if (sent) await refreshHome().catch(() => cacheAccount(account).catch(() => {}))
       await syncDraft()
     })()
     try { await completion } finally { completion = undefined }
@@ -523,9 +622,9 @@ export function useSession() {
         status: 400, code: 'storage', detail: 'Браузер не сохранил ответы. Оставьте анкету открытой до восстановления связи.',
       })
       const result = await api.createAssessment(request) as unknown as Result
-      forgetDraft()
-      lastResult.value = { ...result, client_uuid: request.client_uuid }
-      await refreshHome().catch(() => {})
+      retireDraft(account, request.client_uuid)
+      lastResult.value = lastCompleted.value = { ...result, client_uuid: request.client_uuid }
+      await refreshHome().catch(() => cacheAccount(account).catch(() => {}))
       return { result: lastResult.value, queued: false }
     }
     queue.value.push(entry)
@@ -630,9 +729,9 @@ export function useSession() {
   window.addEventListener('pagehide', event => { if (!event.persisted) clearInterval(retryTimer) })
   void start()
   return {
-    api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, online, authenticated, starting,
-    status, syncError, queueErrors, otherDrafts, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
-    selectDraft, copyPending, discardPending,
+    api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, authenticated, starting,
+    status, syncError, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
+    selectDraft, startNewDraft, copyPending, discardPending, deleteOlderDrafts,
     expireDraft: forgetDraft, complete, synchronize, logout,
   }
 }

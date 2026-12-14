@@ -192,6 +192,8 @@ class DraftView(APIView):
             return self._response(draft)
         if identifier and draft and request.data.get("revision") != draft.updated_at.isoformat():
             raise DomainError("Черновик изменён на другом устройстве", "draft_conflict", 409)
+        if identifier and not draft and request.data.get("revision"):
+            raise DomainError("Черновик был удалён или истёк", "draft_missing", 409)
         ttl = get_active_settings().data["drafts"]["ttl_hours"]
         draft, _ = drafts.update_or_create(defaults={
             "user": request.user, "client_uuid": identifier, "data": data,
@@ -199,9 +201,15 @@ class DraftView(APIView):
         })
         return self._response(draft)
 
+    @transaction.atomic
     def delete(self, request):
         identifier = self._uuid(request.query_params.get("client_uuid"))
-        AssessmentDraft.objects.filter(user=request.user, client_uuid=identifier).delete()
+        AthleteProfile.objects.select_for_update().get(user=request.user)
+        drafts = AssessmentDraft.objects.filter(user=request.user, client_uuid=identifier)
+        revision = request.query_params.get("revision")
+        if revision and (draft := drafts.first()) and draft.updated_at.isoformat() != revision:
+            raise DomainError("Черновик изменён на другом устройстве", "draft_conflict", 409)
+        drafts.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -214,10 +222,11 @@ class HomeView(APIView):
         user = request.user
         profile = AthleteProfile.objects.get(user=user)
         names = get_names(user)
-        today = timezone.now().astimezone(tz_of(get_schedule(user).timezone)).date()
+        zone = tz_of(get_schedule(user).timezone)
+        today = timezone.now().astimezone(zone).date()
         last = _qs(user).first()
         since = today - timedelta(days=183)
-        series = _qs(user).alias(legacy_date=TruncDate("filled_at", tzinfo=tz_of(get_schedule(user).timezone))).filter(
+        series = _qs(user).annotate(legacy_date=TruncDate("filled_at", tzinfo=zone)).filter(
             Q(local_date__gte=since) | Q(local_date__isnull=True, legacy_date__gte=since)
         ).order_by("filled_at")
         data = {
@@ -226,12 +235,17 @@ class HomeView(APIView):
             "profile_complete": profile.is_complete,
             "last_assessment": None,
             "next_assessment": None,
-            "tolerance_6m": [{"date": r.filled_at, "tolerance": r.tolerance} for r in series],
+            "tolerance_6m": [
+                {"date": r.filled_at, "local_date": r.local_date or r.legacy_date, "tolerance": r.tolerance}
+                for r in series
+            ],
         }
         if last:
             data["last_assessment"] = {
                 "id": str(last.id),
                 "filled_at": last.filled_at,
+                "local_date": last.local_date,
+                "filled_timezone": last.filled_timezone,
                 "red_flag": last.red_flag,
                 "urgent": last.urgent,
                 "reasons": [r["text"] for r in last.reasons],

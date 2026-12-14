@@ -164,14 +164,26 @@ export function needsRestq(answers: Answers, settings: SettingsConfig): boolean 
   return restqRequired(answers.tolerance, settings.thresholds.tolerance_flag_max) && !restqComplete(answers.restq)
 }
 
-export function submissionAnswers(a: Answers): Record<string, unknown> {
-  const result: Record<string, unknown> = { ...a, trainings_per_week: Number(a.trainings_per_week), hours_per_week: Number(a.hours_per_week) }
+export function visibleAnswers(a: Answers, includeRestq: boolean): Partial<Answers> {
+  const result: Partial<Answers> = { ...a }
   if (!a.q3_3) delete result.q3_3_detail
   if (!a.q4_1) {
     delete result.q4_2
     delete result.q4_3
   }
   if (!a.q4_1 || !a.q4_2.includes('other')) delete result.q4_2_other
+  if (!includeRestq) delete result.restq
+  if (!a.bp.measured) result.bp = { measured: a.bp.measured }
+  if (!a.hrv.has_device) result.hrv = { has_device: a.hrv.has_device }
+  return result
+}
+
+export function submissionAnswers(a: Answers, settings: SettingsConfig): Record<string, unknown> {
+  const result: Record<string, unknown> = {
+    ...visibleAnswers(a, restqRequired(a.tolerance, settings.thresholds.tolerance_flag_max)),
+    trainings_per_week: Number(a.trainings_per_week),
+    hours_per_week: Number(a.hours_per_week),
+  }
   for (const key of ['morning_pulse_today', 'morning_pulse_usual']) {
     result[key] = a[key] === '' || a[key] === undefined ? null : Number(a[key])
   }
@@ -190,4 +202,8 @@ export function localDay(date: Date, zone?: string) {
 
 export function formatDateTime(value: string, zone?: string) {
   return new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: zone || undefined }).format(new Date(value))
+}
+
+export function assessmentDay(record: { local_date?: string | null; filled_at: string; filled_timezone?: string }) {
+  return record.local_date || localDay(new Date(record.filled_at), record.filled_timezone)
 }

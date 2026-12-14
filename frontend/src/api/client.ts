@@ -442,8 +442,11 @@ export class SportApiClient {
     });
   }
 
-  deleteDraft() {
-    return this.request<void>("/api/assessments/draft/", { method: "DELETE" });
+  deleteDraft(clientUuid: string, revision?: string) {
+    return this.request<void>("/api/assessments/draft/", {
+      method: "DELETE",
+      query: { client_uuid: clientUuid, revision },
+    });
   }
 
   getExportData(params?: { from?: string; to?: string; include_name?: boolean }) {

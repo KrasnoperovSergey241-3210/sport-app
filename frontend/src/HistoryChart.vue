@@ -20,7 +20,8 @@ const domain = computed(() => {
   return [Math.floor(min - padding), Math.ceil(max + padding)]
 })
 const width = 560, height = 172
-const x = (day: number) => 46 + (day - props.start) / Math.max(1, props.end - props.start) * (width - 63)
+const left = 64, right = width - 18
+const x = (day: number) => left + (day - props.start) / Math.max(1, props.end - props.start) * (right - left)
 const y = (value: number) => 13 + (domain.value[1] - value) / (domain.value[1] - domain.value[0]) * (height - 43)
 const ticks = computed(() => Array.from({ length: 5 }, (_, i) => domain.value[0] + (domain.value[1] - domain.value[0]) * i / 4))
 const days = computed(() => [...new Set([props.start, Math.round((props.start + props.end) / 2), props.end])])
@@ -28,12 +29,10 @@ const days = computed(() => [...new Set([props.start, Math.round((props.start + 
 
 <template>
   <div v-if="ordered.length" class="sport-history-chart">
-    <svg :viewBox="`0 0 ${width} ${height}`" :role="interactive ? 'group' : 'img'" :aria-label="label">
+    <div class="sport-history-plot">
+    <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="xMidYMid meet" :role="interactive ? 'group' : 'img'" :aria-label="label">
       <rect v-for="band in season" :key="band.start" :x="x(band.start)" y="13" :width="x(band.end) - x(band.start)" :height="height - 43" :class="`sport-season-${band.season}`" />
-      <g v-for="tick in ticks" :key="tick">
-        <line x1="46" :x2="width - 17" :y1="y(tick)" :y2="y(tick)" class="sport-grid-line" />
-        <text x="42" :y="y(tick) + 4" text-anchor="end">{{ numberFormat.format(tick) }}</text>
-      </g>
+      <line v-for="tick in ticks" :key="tick" :x1="left" :x2="right" :y1="y(tick)" :y2="y(tick)" class="sport-grid-line" vector-effect="non-scaling-stroke" />
       <g v-for="(row, index) in ordered" :key="row.key" :style="{ color: colors[index % colors.length] }">
         <polyline :points="row.points.map(point => `${x(chartDay(point.date))},${y(point.value)}`).join(' ')" fill="none" stroke="currentColor" stroke-width="2.5" :stroke-dasharray="index === 1 ? '6 3' : index === 2 ? '2 3' : undefined" />
         <circle v-for="point in row.points" :key="point.id" :cx="x(chartDay(point.date))" :cy="y(point.value)" r="4" fill="currentColor" :class="{ 'history-point': interactive }"
@@ -42,8 +41,11 @@ const days = computed(() => [...new Set([props.start, Math.round((props.start + 
           @click="interactive && emit('open', point.id)" @keydown.enter.prevent="interactive && emit('open', point.id)"
           @keydown.space.prevent="interactive && emit('open', point.id)"><title>{{ row.title }} · {{ formatDate(point.date, point.date.length > 10) }} · {{ numberFormat.format(point.value) }}</title></circle>
       </g>
-      <text v-for="(day, index) in days" :key="day" :x="x(day)" :y="height - 8" :text-anchor="index === 0 ? 'start' : index === days.length - 1 ? 'end' : 'middle'">{{ formatDate(chartDate(day)) }}</text>
     </svg>
+    <span v-for="tick in ticks" :key="tick" class="sport-history-y" :style="{ left: `${left / width * 100}%`, top: `${y(tick) / height * 100}%` }" aria-hidden="true">{{ numberFormat.format(tick) }}</span>
+    <span v-for="(day, index) in days" :key="day" class="sport-history-x" :class="{ 'axis-start': index === 0, 'axis-end': index > 0 && index === days.length - 1 }"
+      :style="{ left: `${x(day) / width * 100}%` }" aria-hidden="true">{{ formatDate(chartDate(day)) }}</span>
+    </div>
     <ul class="sport-legend" aria-label="Ряды данных">
       <li v-for="(row, index) in ordered" :key="row.key"><span :style="{ color: colors[index % colors.length], borderTopStyle: index === 1 ? 'dashed' : index === 2 ? 'dotted' : 'solid' }" />{{ row.title }}</li>
     </ul>
