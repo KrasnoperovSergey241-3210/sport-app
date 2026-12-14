@@ -32,14 +32,22 @@ const selected = computed(() => hovered.value === null ? null : points.value[hov
   <section class="surface chart-card">
     <div class="chart-header"><div class="chart-heading"><span class="icon-tile purple"><Icon name="trend" :size="21" /></span><div><h2>Переносимость нагрузки</h2><p>Оценки по шкале от 1 до 5</p></div></div><span class="period-tag">6 месяцев</span></div>
     <div v-if="points.length" class="chart" @mouseleave="hovered = null">
-      <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="none" role="group" aria-label="График переносимости нагрузки">
-        <defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8257f1" stop-opacity=".20" /><stop offset="1" stop-color="#8257f1" stop-opacity=".02" /></linearGradient></defs>
-        <g v-for="n in [5, 4, 3, 2, 1]" :key="n"><line :x1="left" :x2="right" :y1="y(n)" :y2="y(n)" stroke="#e8e5f0" stroke-dasharray="4 4" /><text x="7" :y="y(n) + 4" class="chart-axis">{{ n }}</text></g>
-        <path :d="area" fill="url(#chart-fill)" /><path :d="line" fill="none" stroke="#7048e8" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
-        <circle v-for="(p, index) in points" :key="`${p.date}-${index}`" :cx="p.x" :cy="p.y" :r="hovered === index ? 6 : 4" fill="white" stroke="#7048e8" stroke-width="2" vector-effect="non-scaling-stroke" tabindex="0" :aria-label="`${formatDate(p.date)} — ${p.tolerance} из 5`" @mouseenter="hovered = index" @focus="hovered = index" @blur="hovered = null"><title>{{ formatDate(p.date) }} — {{ p.tolerance }} из 5</title></circle>
-      </svg>
-      <div class="chart-months"><span v-for="month in groups" :key="+month">{{ month.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '') }}</span></div>
-      <div v-if="selected" class="chart-tooltip" :style="{ left: `${Math.min(88, Math.max(13, selected.x / width * 100))}%` }">{{ formatDate(selected.date) }} · {{ selected.tolerance }} из 5</div>
+      <div class="chart-plot" role="group" aria-label="График переносимости нагрузки">
+        <svg :viewBox="`0 0 ${width} ${height}`" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8257f1" stop-opacity=".20" /><stop offset="1" stop-color="#8257f1" stop-opacity=".02" /></linearGradient></defs>
+          <line v-for="n in [5, 4, 3, 2, 1]" :key="n" :x1="left" :x2="right" :y1="y(n)" :y2="y(n)" class="sport-grid-line" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" />
+          <path :d="area" fill="url(#chart-fill)" /><path :d="line" class="trend-line" fill="none" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
+        </svg>
+        <span v-for="n in [5, 4, 3, 2, 1]" :key="n" class="chart-axis" :style="{ top: `${y(n) / height * 100}%` }" aria-hidden="true">{{ n }}</span>
+        <button v-for="(p, index) in points" :key="`${p.date}-${index}`" type="button" class="trend-point"
+          :style="{ left: `${p.x / width * 100}%`, top: `${p.y / height * 100}%` }"
+          :aria-label="`${formatDate(p.date)} — ${p.tolerance} из 5`"
+          @mouseenter="hovered = index" @focus="hovered = index" @click="hovered = index" @blur="hovered = null" @keydown.esc="hovered = null">
+          <span class="trend-point-dot" aria-hidden="true" />
+        </button>
+      </div>
+      <div class="chart-months" :style="{ paddingInline: `${left / width * 100}% ${(width - right) / width * 100}%` }"><span v-for="month in groups" :key="+month">{{ month.toLocaleDateString('ru-RU', { month: 'short' }).replace('.', '') }}</span></div>
+      <div v-if="selected" class="chart-tooltip" :style="{ '--point': `${selected.x / width * 100}%` }">{{ formatDate(selected.date) }} · {{ selected.tolerance }} из 5</div>
     </div>
     <p v-else class="empty-chart">График появится после первой завершённой самооценки.</p>
   </section>

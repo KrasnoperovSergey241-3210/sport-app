@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import Icon from './Icon.vue'
 import MeasurementSummary from './MeasurementSummary.vue'
-import { formatDate } from './lib/forms'
+import { assessmentDay, formatDate } from './lib/forms'
 import type { Result } from './lib/session'
 
 const props = defineProps<{ assessment: Result; preliminary: boolean; pending: boolean }>()
@@ -12,19 +12,19 @@ const title = computed(() => props.assessment.urgent ? 'Требуется ср�
 
 <template>
   <div class="result-layout">
-    <div class="page-heading"><span class="icon-tile purple"><Icon name="pulse" /></span><div><h1>{{ preliminary ? 'Предварительный результат' : 'Результат самооценки' }}</h1><p>{{ formatDate(assessment.local_date || assessment.filled_at, true) }}</p></div></div>
+    <div class="page-heading"><span class="icon-tile purple"><Icon name="pulse" /></span><div><h1>{{ preliminary ? 'Предварительный результат' : 'Результат самооценки' }}</h1><p>{{ formatDate(assessmentDay(assessment), true) }}</p></div></div>
     <div v-if="assessment.urgent && assessment.result.urgent_message" class="urgent-banner" role="alert"><Icon name="alert" :size="26" /><div><strong>Срочная медицинская помощь</strong><p>{{ assessment.result.urgent_message }}</p></div></div>
     <section class="surface result-card" :class="{ attention: assessment.red_flag }">
       <span class="icon-tile" :class="assessment.red_flag ? 'peach' : 'mint'"><Icon :name="assessment.red_flag ? 'alert' : 'check'" :size="24" /></span>
       <div><h2>{{ title }}</h2><p>{{ assessment.result.summary }}</p></div>
     </section>
+    <section v-if="assessment.result.reasons.length" class="surface form-panel"><h2>{{ assessment.result.reasons_title }}</h2><ul class="reasons"><li v-for="reason in assessment.result.reasons" :key="reason">{{ reason }}</li></ul></section>
     <MeasurementSummary
       :pressure="assessment.result.blood_pressure"
       :elevated="assessment.result.blood_pressure_elevated"
       :limits="assessment.result.blood_pressure_limits"
       :kerdo="assessment.result.kerdo"
     />
-    <section v-if="assessment.result.reasons.length" class="surface form-panel"><h2>{{ assessment.result.reasons_title }}</h2><ul class="reasons"><li v-for="reason in assessment.result.reasons" :key="reason">{{ reason }}</li></ul></section>
     <slot name="restq" />
     <footer class="surface form-panel form-stack">
       <div v-if="preliminary" class="inline-note"><Icon name="info" /> Для завершения и сохранения результата нужно заполнить RESTQ-Sport.</div>

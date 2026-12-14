@@ -4,8 +4,8 @@ import Icon from './Icon.vue'
 import Choice from './Choice.vue'
 import MeasurementSummary from './MeasurementSummary.vue'
 import type { ProfilePayload } from './api/client'
-import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, initialAnswers, needsRestq, numberIn, localDay, formatDate, questions, seasons, steps, symptoms, syncopeDetails, validateStep, type Answers, type RestqAnswers } from './lib/forms'
-import { answerKey, evaluateAssessment, isElevatedPressure } from './lib/scoring'
+import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, initialAnswers, needsRestq, numberIn, localDay, formatDate, questions, seasons, steps, symptoms, syncopeDetails, validateStep, visibleAnswers, type Answers, type RestqAnswers } from './lib/forms'
+import { answerKey, evaluateAssessment, isElevatedPressure, kerdoReading } from './lib/scoring'
 import type { Draft, PublicSettings } from './lib/session'
 import { restqRequired } from './lib/restq'
 import { questionLabel } from './lib/recordFields'
@@ -13,7 +13,7 @@ import content from './data/help-content.json'
 import measurementGuide from './assets/measurement-guide.png'
 
 const props = defineProps<{ profile: ProfilePayload; draft: Draft | null; settings: PublicSettings; status: string; previousDay?: string; busy: boolean; failure: string }>()
-const emit = defineEmits<{ save: [answers: Answers, step: number]; complete: [answers: Answers]; close: [] }>()
+const emit = defineEmits<{ save: [answers: Partial<Answers>, step: number]; complete: [answers: Answers]; close: [] }>()
 const step = ref(props.draft?.step ?? 1)
 const answers = ref(initialAnswers(props.profile, props.draft?.answers))
 const error = ref('')
@@ -42,7 +42,7 @@ const periodStart = computed(() => {
   last.setUTCDate(Math.min(end.getUTCDate(), days))
   const monthAgo = last.toISOString().slice(0, 10)
   const previous = props.draft?.context?.previousDay ?? props.previousDay
-  const previousDay = previous ? localDay(new Date(previous), props.draft?.context?.timezone) : ''
+  const previousDay = previous && previous.length > 10 ? localDay(new Date(previous), props.draft?.context?.timezone) : previous
   return previousDay && previousDay > monthAgo && previousDay <= today.value ? previousDay : monthAgo
 })
 const pressureLimits = computed(() => ({
@@ -59,16 +59,18 @@ const pressure = computed(() => {
 })
 const elevatedPressure = computed(() =>
   Boolean(pressure.value && isElevatedPressure(pressure.value.sbp, pressure.value.dbp, pressureLimits.value)))
+const kerdo = computed(() => kerdoReading(pressure.value, props.settings))
 watch(() => answers.value.hrv.has_device, yes => {
   if (yes && !answers.value.hrv.date) answers.value.hrv.date = dateKey()
 })
 watch(() => answers.value.bp, () => { if (step.value === 7) error.value = '' }, { deep: true })
+watch(showRestq, (show) => { if (!show) delete answers.value.restq }, { flush: 'sync' })
 onMounted(() => { if (!props.draft) save() })
 
 function save() {
   if (applyingDraft) return
   edited = true
-  emit('save', answers.value, step.value)
+  emit('save', visibleAnswers(answers.value, showRestq.value), step.value)
 }
 watch([answers, step], save, { deep: true, flush: 'sync' })
 watch(() => props.draft?.client_uuid, () => {
@@ -202,7 +204,7 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
                   <label>Пульс, уд/мин<input v-model.number="answers.bp.pulse" type="number" inputmode="numeric" min="30" max="200" /></label>
                 </div>
                 <p v-if="pressureOrderError" id="pressure-order-error" ref="pressureOrderAlert" class="error" role="alert" tabindex="-1">Верхнее давление должно быть выше нижнего.</p>
-                <MeasurementSummary v-if="elevatedPressure" :pressure="pressure" :elevated="elevatedPressure" :limits="pressureLimits" preview />
+                <MeasurementSummary v-if="elevatedPressure || kerdo" :pressure="pressure" :elevated="elevatedPressure" :limits="pressureLimits" :kerdo="kerdo" preview />
               </div>
             </template>
             <template v-if="step === 8">

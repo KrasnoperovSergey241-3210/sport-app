@@ -5,6 +5,7 @@ import { frequencyLabels, restqContent } from './lib/restq'
 import content from './data/help-content.json'
 import guide from './assets/measurement-guide.png'
 import PrivacyInfo from './PrivacyInfo.vue'
+import AboutApplication from './AboutApplication.vue'
 
 defineProps<{ settings: PublicSettings | null; api?: SportApiClient }>()
 </script>
@@ -12,9 +13,7 @@ defineProps<{ settings: PublicSettings | null; api?: SportApiClient }>()
 <template>
   <section class="sport-page" aria-labelledby="sport-help-title">
     <h1 id="sport-help-title">Справка</h1>
-    <section class="surface form-panel form-stack"><h2>О приложении</h2>
-      <p v-for="(line, index) in content.about" :key="index">{{ index === 0 ? settings?.texts.about || line : line }}</p>
-    </section>
+    <AboutApplication :about="settings?.texts.about" />
     <section class="surface form-panel form-stack" id="measurement-guide">
       <h2>Как измерить давление и пульс</h2>
       <details class="sport-details"><summary>Рисунок с правилами измерения</summary>

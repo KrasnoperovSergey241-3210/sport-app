@@ -11,6 +11,7 @@ const paths: Record<string, string> = {
   clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z M12 6v6l4 2',
   flag: 'M5 22V3 M5 4c4-4 7 4 14 0v10c-7 4-10-4-14 0',
   trend: 'M3 17l6-6 4 4 7-9 M15 6h5v5',
+  download: 'M12 3v12 M8 11l4 4 4-4 M4 16v4h16v-4',
   shield: 'M12 22s7-3 7-10V5l-7-3-7 3v7c0 7 7 10 7 10z M9 12l2 2 4-4',
   check: 'M5 12l4 4L19 6',
   info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z M12 11v5 M12 8h.01',

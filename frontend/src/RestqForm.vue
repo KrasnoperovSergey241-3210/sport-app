@@ -5,7 +5,12 @@ import { frequencyLabels, restqComplete, restqContent, restqItemCount, restqLast
 
 const props = defineProps<{ current?: RestqAnswers | null; busy: boolean }>()
 const emit = defineEmits<{ save: [value: RestqAnswers] }>()
-const page = ref(-1)
+function firstIncompletePage() {
+  const index = restqNumbers.findIndex((number) => !validAnswer(props.current?.answers[number]))
+  return index < 0 ? 0 : Math.floor(index / restqPageSize)
+}
+const page = ref(props.current?.timing && Object.keys(props.current.answers).length && !restqComplete(props.current)
+  ? firstIncompletePage() : -1)
 const heading = ref<HTMLElement>()
 const batchHeading = ref<HTMLElement>()
 const root = ref<HTMLElement>()
@@ -41,8 +46,7 @@ function setAnswer(number: number, value: number) {
 function advance() {
   if (page.value < 0) {
     if (!timing.value) { error.value = 'Укажите, когда вы заполняете опросник.'; return }
-    const firstUnanswered = restqNumbers.findIndex((number) => !validAnswer(props.current?.answers[number]))
-    void show(firstUnanswered < 0 ? 0 : Math.floor(firstUnanswered / restqPageSize))
+    void show(firstIncompletePage())
     return
   }
   const missing = items.value.find((number) => !validAnswer(props.current?.answers[number]))
@@ -55,8 +59,7 @@ function advance() {
   }
   if (page.value < restqLastPage) { void show(page.value + 1); return }
   if (!complete.value) {
-    const firstUnanswered = restqNumbers.findIndex((number) => !validAnswer(props.current?.answers[number]))
-    if (firstUnanswered >= 0) void show(Math.floor(firstUnanswered / restqPageSize))
+    void show(firstIncompletePage())
     return
   }
   showingComplete.value = true

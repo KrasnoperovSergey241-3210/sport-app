@@ -1,5 +1,5 @@
 import type { ProfileChangeItem } from '../api/client'
-import { dateKey, hrvConditions, hrvMetrics, seasons, type Answers, type Season } from './forms'
+import { assessmentDay, dateKey, hrvConditions, hrvMetrics, seasons, type Answers, type Season } from './forms'
 import type { Result } from './session'
 import type { RestqReport } from './restq'
 
@@ -79,21 +79,21 @@ export interface SeasonBand { start: number; end: number; season: Season }
 
 export function seasonBands(records: Entry[], changes: ProfileChangeItem[], start: number, end: number): SeasonBand[] {
   const snapshots = records.filter((row) => isSeason(row.season_period))
-    .map((row) => ({ at: row.filled_at, season: row.season_period }))
+    .map((row) => ({ at: row.filled_at, day: assessmentDay(row), season: row.season_period }))
   const transitions = changes.filter((change) => change.field === 'season_period' && isSeason(change.new_value))
     .sort((a, b) => Date.parse(a.changed_at) - Date.parse(b.changed_at))
   const first = transitions[0]
   const events = [
     ...snapshots.filter((row) => !first || Date.parse(row.at) < Date.parse(first.changed_at)),
-    ...transitions.map((row) => ({ at: row.changed_at, season: row.new_value as Season })),
+    ...transitions.map((row) => ({ at: row.changed_at, day: dateKey(new Date(row.changed_at)), season: row.new_value as Season })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
   let season: Season | undefined = first && isSeason(first.old_value) && !events.some((event) => Date.parse(event.at) < Date.parse(first.changed_at))
     ? first.old_value : undefined
   const output: SeasonBand[] = []
   let cursor = start
   for (const event of events) {
-    const day = chartDay(event.at)
-    if (day > end) break
+    const day = chartDay(event.day)
+    if (day > end) continue
     if (event.season === season) continue
     if (day > cursor && season) output.push({ start: cursor, end: day, season })
     cursor = Math.max(cursor, day)
@@ -112,7 +112,7 @@ export function hrvSeries(records: Entry[]): Series[] {
     const metric = hrv.metric || 'unknown'
     const key = JSON.stringify([device, metric])
     const group = groups.get(key) ?? { key, title: `${device || 'Устройство не указано'} · ${hrvMetrics[metric] || metric}`, points: [] }
-    group.points.push({ id: record.id, date: hrv.date || record.filled_at, value: hrv.value })
+    group.points.push({ id: record.id, date: hrv.date || assessmentDay(record), value: hrv.value })
     groups.set(key, group)
   }
   return [...groups.values()].sort((a, b) => a.title.localeCompare(b.title, 'ru'))

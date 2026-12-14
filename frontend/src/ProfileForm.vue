@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref } from 'vue'
 import Icon from './Icon.vue'
+import SportPicker from './SportPicker.vue'
 import type { ProfilePayload, SportItem } from './api/client'
 import { dateKey, numberIn, profileIdentity, seasons, validateProfile } from './lib/forms'
 import { ageOnDate, experienceYears } from './lib/scoring'
@@ -11,11 +12,6 @@ const data = reactive({ ...props.profile })
 const identity = computed(() => profileIdentity(data.first_name, data.last_name))
 const sport = ref(props.profile.sport ? String(props.profile.sport) : props.profile.sport_custom ? 'other' : '')
 const validation = ref('')
-const sportSearch = ref('')
-const matches = computed(() => {
-  const query = sportSearch.value.trim().toLocaleLowerCase('ru')
-  return props.sports.filter(item => String(item.id) === sport.value || item.name.toLocaleLowerCase('ru').includes(query))
-})
 
 const age = computed(() => data.birth_date ? ageOnDate(data.birth_date, dateKey()) : null)
 const total = computed(() => age.value !== null && numberIn(data.start_age_any, 0, age.value, 1) ? experienceYears(age.value, Number(data.start_age_any)) : null)
@@ -62,10 +58,8 @@ function submit() {
       </div>
       <hr />
       <h2>Тренировки</h2>
-      <label>Поиск вида спорта<input v-model="sportSearch" type="search" autocomplete="off" /></label>
-      <p v-if="sportSearch && !matches.length" class="muted">Совпадений нет. Можно выбрать «Другой вид спорта».</p>
       <div class="field-grid">
-        <label>Вид спорта<select v-model="sport" required><option disabled value="">Выберите вид спорта</option><option v-if="data.sport && !sports.some(item => item.id === data.sport)" :value="String(data.sport)">{{ data.sport_name }}</option><option v-for="item in matches" :key="item.id" :value="String(item.id)">{{ item.name }}</option><option value="other">Другой вид спорта</option></select></label>
+        <SportPicker v-model="sport" :sports="sports" :saved-name="data.sport_name" :disabled="busy" />
         <label>Период сезона<select v-model="data.season_period" required><option disabled value="">Выберите период</option><option v-for="(label, value) in seasons" :key="value" :value="value">{{ label }}</option></select></label>
       </div>
       <label v-if="sport === 'other'">Название вида спорта<input v-model.trim="data.sport_custom" maxlength="200" required /></label>

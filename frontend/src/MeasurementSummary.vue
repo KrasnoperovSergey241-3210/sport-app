@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from 'vue'
 import Icon from './Icon.vue'
 import type { Result } from './lib/session'
 
@@ -12,10 +11,6 @@ const props = defineProps<{
   kerdo?: Measurement['kerdo']
   preview?: boolean
 }>()
-const kerdoText = computed(() => {
-  const text = props.kerdo?.text
-  return text === 'Нормальный баланс регуляции организма' ? '' : text
-})
 const indexFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 </script>
 
@@ -47,7 +42,8 @@ const indexFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 1, m
       <header class="measurement-heading">
         <h3>Индекс Кердо</h3><span class="measurement-index-value">{{ indexFormat.format(kerdo.value) }}</span>
       </header>
-      <p><strong>{{ kerdo.title }}</strong><template v-if="kerdoText"> · {{ kerdoText }}</template></p>
+      <p><strong>{{ kerdo.title }}</strong></p>
+      <p v-if="kerdo.text">{{ kerdo.text }}</p>
       <p class="muted">Индекс оценивает вегетативную регуляцию по нижнему давлению и пульсу. Уровень давления оценивается отдельно.</p>
     </section>
   </div>

@@ -1,6 +1,6 @@
 import writeXlsxFile, { type Cell, type Row, type Sheet } from 'write-excel-file/universal'
 import type { ProfileChangeItem } from '../api/client'
-import { dateKey, hrvConditions, hrvMetrics, illnessFrequency, seasons, symptoms, syncopeDetails } from './forms'
+import { assessmentDay, dateKey, hrvConditions, hrvMetrics, illnessFrequency, seasons, symptoms, syncopeDetails } from './forms'
 import { RESTQ_SCALES } from './scoring'
 import { changeValue, profileChangeLabels, type EntryDetail, type SportSnapshot } from './history'
 import { illnessPeriod, labelsFor, questionsForRecord } from './recordFields'
@@ -117,7 +117,7 @@ function changeCell(field: string, value: string): Cell {
   return changeValue(field, value)
 }
 
-export function exportSheets(data: ExportData, includeName: boolean, range: { from: string; to: string }) {
+export function exportSheets(data: ExportData, includeName: boolean) {
   const p = data.profile
   const profile: Row[] = [
     ['Код пользователя', p.user_code],
@@ -129,7 +129,8 @@ export function exportSheets(data: ExportData, includeName: boolean, range: { fr
     ['Общий стаж', p.total_experience], ['Стаж в данном виде спорта', p.sport_experience],
     ['Тренировок в неделю', p.trainings_per_week], ['Часов в неделю', decimal(p.hours_per_week, 1)],
   ]
-  const assessments = data.assessments.filter((row) => inRange(row.local_date ?? row.filled_at, range))
+  // The API applies the range in the appropriate time zone. Preserve its record IDs.
+  const assessments = data.assessments
   const scores = Object.entries(RESTQ_SCALES)
   const blocks = Object.keys(blockLabels) as (keyof typeof blockLabels)[]
   const restqColumns = ['Код записи', 'Дата', 'До или после нагрузки', ...restqNumbers.map((n) => `Ответ ${n}`),
@@ -139,7 +140,7 @@ export function exportSheets(data: ExportData, includeName: boolean, range: { fr
   const restqRows = assessments.flatMap((record): Row[] => {
     const r = record.restq
     if (!r) return []
-    return [[record.id, date(record.local_date ?? record.filled_at), timingLabels[r.timing], ...restqNumbers.map((n) => r.answers?.[n]),
+    return [[record.id, date(assessmentDay(record)), timingLabels[r.timing], ...restqNumbers.map((n) => r.answers?.[n]),
       ...scores.flatMap(([n]) => {
         const scale = r.scales.find((row) => row.no === Number(n))
         return [scale?.sum, decimal(scale?.mean)]
@@ -152,17 +153,11 @@ export function exportSheets(data: ExportData, includeName: boolean, range: { fr
     table(sheetNames[1], assessmentColumns.map(({ title }) => title), assessments.map((row) => assessmentColumns.map(({ read }) => read(row)))),
     table(sheetNames[2], restqColumns, restqRows),
     table(sheetNames[3], ['Дата', 'Изменённое поле', 'Прежнее значение', 'Новое значение'], data.profile_changes
-      .filter(({ changed_at }) => inRange(changed_at, range))
       .map((r) => [date(r.changed_at), profileChangeLabels[r.field] ?? r.field, changeCell(r.field, r.old_value), changeCell(r.field, r.new_value)])),
   ]
 }
 
-function inRange(value: string, { from, to }: { from: string; to: string }) {
-  const day = value.length === 10 ? value : dateKey(new Date(value))
-  return (!from || day >= from) && (!to || day <= to)
-}
-
-export function makeWorkbook(data: ExportData, includeName: boolean, range: { from: string; to: string }) {
+export function makeWorkbook(data: ExportData, includeName: boolean) {
   const fileName = `Самооценка_${data.profile.user_code}_${dateKey(new Date(data.exported_at))}.xlsx`
-  return { fileName, blob: writeXlsxFile(exportSheets(data, includeName, range)).toBlob() }
+  return { fileName, blob: writeXlsxFile(exportSheets(data, includeName)).toBlob() }
 }

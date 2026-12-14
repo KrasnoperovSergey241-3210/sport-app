@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { ProfileChangeItem, SportApiClient } from './api/client'
-import { dateKey, formatDate, formatDateTime, seasons } from './lib/forms'
+import { assessmentDay, dateKey, formatDate, formatDateTime, seasons } from './lib/forms'
 import { RESTQ_SCALES } from './lib/scoring'
 import { messageFor } from './lib/session'
 import { changeValue, chartDay, hrvSeries, numberFormat, periods, profileChangeLabels, seasonBands, statusLabel, windowStart, type Entry, type EntryDetail, type Series } from './lib/history'
@@ -49,28 +49,28 @@ const lastButton = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
 const today = dateKey()
 const start = computed(() => windowStart(months.value))
-const endDay = chartDay(today)
-const visible = computed(() => entries.value.filter((row) => chartDay(row.local_date ?? row.filled_at) <= endDay && (!start.value || chartDay(row.local_date ?? row.filled_at) >= chartDay(start.value))))
+const endDay = computed(() => Math.max(chartDay(today), ...entries.value.map(row => chartDay(assessmentDay(row)))))
+const visible = computed(() => entries.value.filter((row) => !start.value || chartDay(assessmentDay(row)) >= chartDay(start.value)))
 const shownEntries = computed(() => visible.value.slice(0, recordPage.value * 25))
 watch(months, () => { recordPage.value = 1 })
 const hrv = computed(() => hrvSeries(entries.value))
-const startDay = computed(() => start.value ? chartDay(start.value) : Math.min(endDay - 1, ...entries.value.map(row => chartDay(row.local_date ?? row.filled_at)), ...hrv.value.flatMap(row => row.points.map(point => chartDay(point.date)))))
-const bands = computed(() => seasonBands(entries.value, changes.value, startDay.value, endDay))
+const startDay = computed(() => start.value ? chartDay(start.value) : Math.min(endDay.value - 1, ...entries.value.map(row => chartDay(assessmentDay(row))), ...hrv.value.flatMap(row => row.points.map(point => chartDay(point.date)))))
+const bands = computed(() => seasonBands(entries.value, changes.value, startDay.value, endDay.value))
 const mainSeries = computed<Series[]>(() => {
-  if (metric.value === 'tolerance') return [{ key: 'tolerance', title: 'Переносимость нагрузки', points: visible.value.map(row => ({ id: row.id, date: row.local_date ?? row.filled_at, value: row.tolerance })) }]
+  if (metric.value === 'tolerance') return [{ key: 'tolerance', title: 'Переносимость нагрузки', points: visible.value.map(row => ({ id: row.id, date: assessmentDay(row), value: row.tolerance })) }]
   if (metric.value === 'restq') {
     const totals = [{ key: 'total_stress', title: 'Суммарный стресс' }, { key: 'total_recovery', title: 'Суммарное восстановление' }, { key: 'balance', title: 'Баланс' }] as const
-    return totals.map(item => ({ ...item, points: visible.value.flatMap(row => row.restq ? [{ id: row.id, date: row.local_date ?? row.filled_at, value: row.restq[item.key] }] : []) }))
+    return totals.map(item => ({ ...item, points: visible.value.flatMap(row => row.restq ? [{ id: row.id, date: assessmentDay(row), value: row.restq[item.key] }] : []) }))
   }
   if (metric.value === 'pressure' || metric.value === 'pulse' || metric.value === 'kerdo') {
     return measurements[metric.value].map(item => ({ ...item, points: visible.value.flatMap(row => {
       const value = row[item.key]
-      return typeof value === 'number' ? [{ id: row.id, date: row.local_date ?? row.filled_at, value }] : []
+      return typeof value === 'number' ? [{ id: row.id, date: assessmentDay(row), value }] : []
     }) }))
   }
   return [{ key: metric.value, title: RESTQ_SCALES[Number(metric.value)].name, points: visible.value.flatMap(row => {
     const scale = row.restq?.scales.find(item => item.no === Number(metric.value))
-    return scale ? [{ id: row.id, date: row.local_date ?? row.filled_at, value: scale.mean }] : []
+    return scale ? [{ id: row.id, date: assessmentDay(row), value: scale.mean }] : []
   }) }]
 })
 const measurements = {

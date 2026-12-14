@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone as utc_zone
+from urllib.parse import urlencode
 from unittest.mock import patch
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -72,6 +73,33 @@ def test_draft_rejects_stale_revision(athlete):
     body["data"]["step"] = 3
     assert athlete.put(path, body, format="json").status_code == 409
     assert athlete.get(path).json()["data"]["step"] == 4
+
+
+def test_delete_older_draft_keeps_newer_and_rejects_stale_writes(athlete):
+    path = "/api/assessments/draft/"
+    old_uid = str(uuid4())
+    newer_uid = str(uuid4())
+    old = athlete.put(path, {"data": {"client_uuid": old_uid, "step": 1}}, format="json").json()
+    edited = athlete.put(path, {
+        "data": {"client_uuid": old_uid, "step": 2}, "revision": old["updated_at"],
+    }, format="json").json()
+    assert athlete.put(path, {"data": {"client_uuid": newer_uid, "step": 3}}, format="json").status_code == 200
+
+    def delete_at(revision):
+        query = urlencode({"client_uuid": old_uid, "revision": revision})
+        return athlete.delete(f"{path}?{query}")
+
+    assert delete_at(old["updated_at"]).status_code == 409
+    assert athlete.get(path, {"client_uuid": old_uid}).json()["data"]["step"] == 2
+    assert delete_at(edited["updated_at"]).status_code == 204
+    assert delete_at(edited["updated_at"]).status_code == 204
+    assert athlete.get(path, {"client_uuid": old_uid}).status_code == 404
+    assert athlete.get(path).json()["data"]["client_uuid"] == newer_uid
+    late_save = athlete.put(path, {
+        "data": {"client_uuid": old_uid, "step": 2}, "revision": edited["updated_at"],
+    }, format="json")
+    assert late_save.status_code == 409 and late_save.json()["code"] == "draft_missing"
+    assert athlete.get(path, {"client_uuid": old_uid}).status_code == 404
 
 
 def test_local_birthday_and_period_export(athlete):
