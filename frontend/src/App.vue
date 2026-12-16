@@ -25,7 +25,7 @@ import dashboardPhoto from './assets/dashboard-runner.jpg'
 const pages = ['welcome', 'register', 'login', 'home', 'profile', 'assessment', 'result', 'history', 'export', 'help', 'settings'] as const
 type Page = typeof pages[number]
 const session = useSession()
-const { api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, status, syncError, accountReady, resumableDrafts, draftsReady } = session
+const { api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, status, syncError, storageBlocked, accountReady, resumableDrafts, draftsReady } = session
 const signedIn = computed(() => Boolean(user.value))
 const appearance = useAppearance()
 const pin = usePin(user)
@@ -45,11 +45,13 @@ const exportReturn = ref<'history' | 'settings'>('history')
 const viewedPending = computed(() => queue.value.find(row => row.request.client_uuid === (result.value || lastResult.value)?.client_uuid))
 const mobilePages = ['home', 'history', 'profile', 'help']
 
+const hasAssessmentSettings = computed(() => Boolean(activeSettings.value || resumableDrafts.value.some(item => item.context?.settings)))
+
 const effectivePage = computed<Page>(() => {
   if (!signedIn.value && !['welcome', 'login', 'register', 'help'].includes(page.value)) return 'welcome'
   if (signedIn.value && ['welcome', 'login', 'register'].includes(page.value)) return 'home'
   if (page.value === 'assessment' && !profile.value.is_complete && accountReady.value) return 'profile'
-  if (page.value === 'assessment' && !settings.value) return 'home'
+  if (page.value === 'assessment' && !hasAssessmentSettings.value) return 'home'
   if (page.value === 'result' && !(result.value || lastResult.value)) return 'home'
   return page.value
 })
@@ -219,7 +221,6 @@ function showQueued(uid: string) {
   go('result')
 }
 
-
 async function authenticated(code: string) {
   busy.value = true
   try {
@@ -239,16 +240,27 @@ async function saveProfile(data: ProfilePayload) {
 async function openAssessment({ fresh = false, uid }: { fresh?: boolean; uid?: string } = {}) {
   if (!profile.value.is_complete) { go('profile'); return }
   if (!draftsReady.value) return
-  if (!settings.value && online.value) {
+  error.value = ''
+  const targetUid = fresh ? undefined : (uid ?? resumableDrafts.value[0]?.client_uuid)
+  const targetDraft = targetUid ? resumableDrafts.value.find(item => item.client_uuid === targetUid) : undefined
+  const availableSettings = targetDraft?.context?.settings ?? settings.value
+
+  if (!availableSettings && online.value) {
     busy.value = true
     try { await session.refreshSettings() }
     catch (failure) { error.value = messageFor(failure); return }
     finally { busy.value = false }
   }
-  if (!settings.value) { error.value = 'Для начала анкеты нужно загрузить настройки с сервера.'; return }
+
+  const resolvedSettings = targetDraft?.context?.settings ?? settings.value
+  if (!resolvedSettings) {
+    error.value = 'Для начала анкеты нужно загрузить настройки с сервера.'
+    return
+  }
+
   if (draft.value && draft.value.expiresAt <= Date.now()) session.expireDraft()
   if (fresh) session.startNewDraft()
-  else if (uid ?? resumableDrafts.value[0]?.client_uuid) session.selectDraft(uid ?? resumableDrafts.value[0].client_uuid)
+  else if (targetDraft) session.selectDraft(targetDraft.client_uuid)
   go('assessment')
 }
 
@@ -367,6 +379,7 @@ async function exit() {
         </button>
       </header>
       <div v-if="!online" class="inline-note status-note" role="status"><Icon name="wifiOff" /> Офлайн. Сохранённые ответы будут отправлены при подключении и входе в аккаунт.</div>
+      <div v-if="storageBlocked" class="inline-note status-note" role="status">Локальное хранилище браузера недоступно. Данные могут не сохраниться при закрытии вкладки или перезагрузке.</div>
       <div v-if="online && !session.authenticated.value" class="inline-note status-note" role="status">
         Войдите в аккаунт, чтобы отправить сохранённые ответы.
         <button class="text-button" @click="session.logout()">Перейти ко входу</button>

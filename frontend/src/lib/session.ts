@@ -67,9 +67,18 @@ export interface Draft {
   dirty: boolean
 }
 
+interface StoredConfig {
+  settings: PublicSettings
+  settingsVersion: number
+  formVersion: number
+  rulesContext?: string
+}
+
 const key = 'sport-pulse:'
 const offlineUserKey = key + 'offline-user'
 const pendingLogoutKey = key + 'pending-logout'
+const requestTimeoutMs = 15_000
+
 function read<T>(name: string): T | null {
   try { return JSON.parse(sessionStorage.getItem(key + name) || 'null') as T | null }
   catch { return null }
@@ -105,6 +114,20 @@ export function messageFor(error: unknown): string {
 
 function transient(error: unknown): boolean {
   return error instanceof TypeError || (error instanceof ApiError && [502, 503, 504].includes(error.status))
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms = requestTimeoutMs): Promise<T> {
+  let timer: number | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(() => {
+      reject(new ApiError({ status: 504, code: 'timeout', detail: 'Время ожидания ответа истекло.' }))
+    }, ms)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 export function localResult(payload: AssessmentCompleteRequest, cfg: PublicSettings): Result {
@@ -172,6 +195,7 @@ export function useSession() {
   const online = ref(navigator.onLine)
   const status = ref('')
   const syncError = ref('')
+  const storageBlocked = ref(false)
   const accountReady = ref(false)
   const draftsReady = ref(false)
   const resumableDrafts = computed(() => [draft.value, ...otherDrafts.value].filter((candidate): candidate is Draft =>
@@ -216,11 +240,43 @@ export function useSession() {
     },
   })
 
+  function markStorageBlocked() {
+    storageBlocked.value = true
+  }
+
+  async function safeSaveOffline(name: string, value: unknown): Promise<boolean> {
+    try {
+      await saveOffline(name, value)
+      return true
+    } catch {
+      markStorageBlocked()
+      return false
+    }
+  }
+
+  async function safeRemoveOffline(name: string, group = false): Promise<boolean> {
+    try {
+      await removeOffline(name, group)
+      return true
+    } catch {
+      markStorageBlocked()
+      return false
+    }
+  }
+
+  function updateOfflineReadiness() {
+    if (!user.value) return
+    if (!online.value || !authenticated.value) {
+      if (accountReady.value || storageBlocked.value || localRestored) draftsReady.value = true
+    }
+  }
+
   function resetAccountState() {
     localRestored = false
     clearTimeout(draftTimer)
     accountReady.value = false
     draftsReady.value = false
+    storageBlocked.value = false
     profile.value = {}
     home.value = null
     sports.value = []
@@ -244,7 +300,7 @@ export function useSession() {
         readOffline<Draft>(`${account}:draft`),
         readOfflineGroup<Draft>(`${account}:draft:`),
         readOfflineGroup<QueuedAssessment>(`${account}:queue:`),
-        readOffline<{ settings: PublicSettings; settingsVersion: number; formVersion: number; rulesContext?: string }>(`${account}:config`),
+        readOffline<StoredConfig>(`${account}:config`),
       ])
       if (user.value !== account) return
       const oldDraft = read<Draft>(`${account}:draft`)
@@ -253,14 +309,14 @@ export function useSession() {
       const recovered = savedDraft ?? oldDraft
       if (oldPending && oldResult && !savedQueue.some(row => row.request.client_uuid === oldPending.client_uuid)) {
         const entry = { request: oldPending, result: oldResult }
-        await persistQueue(account, entry)
-        savedQueue.push(entry)
+        const ok = await safeSaveOffline(`${account}:queue:${entry.request.client_uuid}`, snapshot(entry))
+        if (ok) savedQueue.push(entry)
       }
       if (recovered && !drafts.some(row => row.client_uuid === recovered.client_uuid)) {
-        await saveOffline(`${account}:draft:${recovered.client_uuid}`, snapshot(recovered))
-        drafts.push(recovered)
+        const ok = await safeSaveOffline(`${account}:draft:${recovered.client_uuid}`, snapshot(recovered))
+        if (ok) drafts.push(recovered)
       }
-      if (savedDraft) await removeOffline(`${account}:draft`)
+      if (savedDraft) await safeRemoveOffline(`${account}:draft`)
       queue.value = savedQueue.sort((a, b) => String(a.request.filled_at).localeCompare(String(b.request.filled_at)))
       lastCompleted.value = cache?.lastCompleted ?? null
       if (lastCompleted.value?.client_uuid) closedDraftIds.add(lastCompleted.value.client_uuid)
@@ -268,7 +324,7 @@ export function useSession() {
       const live: Draft[] = []
       for (const candidate of drafts.sort((a, b) => b.updatedAt - a.updatedAt)) {
         if (candidate.expiresAt <= Date.now() || isClosedDraft(candidate.client_uuid)) {
-          await removeOffline(`${account}:draft:${candidate.client_uuid}`)
+          await safeRemoveOffline(`${account}:draft:${candidate.client_uuid}`)
         } else live.push(candidate)
       }
       draft.value = live.shift() ?? null
@@ -278,7 +334,7 @@ export function useSession() {
         profile.value = cache.profile
         home.value = cache.home
         sports.value = cache.sports
-        accountReady.value = Boolean(cache.profile.birth_date)
+        accountReady.value = Boolean(cache.profile.birth_date || cache.profile.is_complete)
       }
       if (config) {
         settings.value = config.settings
@@ -290,50 +346,72 @@ export function useSession() {
       for (const name of ['profile', 'home', 'sports', 'draft', 'pending', 'result']) store(`${account}:${name}`, null)
       localRestored = true
     } catch {
-      syncError.value = 'Локальные данные не удалось открыть. Проверьте настройки хранилища браузера.'
+      markStorageBlocked()
+      syncError.value = 'Локальное хранилище браузера недоступно. Данные могут не сохраниться между перезагрузками.'
     } finally {
-      if (user.value === account && (!online.value || !authenticated.value)) draftsReady.value = true
+      if (user.value === account) {
+        localRestored = true
+        updateOfflineReadiness()
+      }
     }
   }
 
   async function cacheAccount(account: string) {
-    await saveOffline(`${account}:cache`, snapshot({ profile: profile.value, home: home.value, sports: sports.value, lastCompleted: lastCompleted.value }))
+    await safeSaveOffline(`${account}:cache`, snapshot({
+      profile: profile.value,
+      home: home.value,
+      sports: sports.value,
+      lastCompleted: lastCompleted.value,
+    }))
   }
 
   async function refreshHome() {
     const account = user.value
     if (!account || !online.value || !authenticated.value) return
-    const [profileData, homeData] = await Promise.all([api.getProfile(), api.getHome()])
+    const [profileData, homeData] = await Promise.all([
+      withTimeout(api.getProfile()),
+      withTimeout(api.getHome()),
+    ])
     if (user.value !== account) return
     profile.value = profileData
     home.value = homeData as unknown as Home
     if (home.value.last_assessment?.client_uuid) retireDraft(account, home.value.last_assessment.client_uuid)
     accountReady.value = true
-    await cacheAccount(account).catch(() => {})
+    await cacheAccount(account)
   }
 
   async function refreshSettings() {
     if (!online.value) return
-    const response = await api.getPublicSettings()
+    const response = await withTimeout(api.getPublicSettings())
     settings.value = response.data as unknown as PublicSettings
     settingsVersion = response.version
     rulesContext = response.rules_context
     formVersion = response.form_version
-    if (user.value) await saveOffline(`${user.value}:config`, snapshot({
-      settings: settings.value, settingsVersion, formVersion, rulesContext,
-    })).catch(() => {})
+    if (user.value) {
+      await safeSaveOffline(`${user.value}:config`, snapshot({
+        settings: settings.value, settingsVersion, formVersion, rulesContext,
+      }))
+    }
   }
 
   async function loadAccount() {
     const account = user.value
-    if (!account || !online.value || !authenticated.value) return
+    if (!account) return
+    if (!online.value || !authenticated.value) {
+      updateOfflineReadiness()
+      return
+    }
     draftsReady.value = false
     try {
-      await Promise.allSettled([refreshSettings(), refreshHome(), api.getSports().then(async items => {
-        if (user.value !== account) return
-        sports.value = items
-        if (accountReady.value) await cacheAccount(account)
-      })])
+      await Promise.allSettled([
+        refreshSettings(),
+        refreshHome(),
+        withTimeout(api.getSports()).then(async items => {
+          if (user.value !== account) return
+          sports.value = items
+          if (accountReady.value) await cacheAccount(account)
+        }),
+      ])
       if (user.value !== account) return
       await synchronize()
       await reconcileDrafts(account)
@@ -356,13 +434,13 @@ export function useSession() {
       }
       otherDrafts.value = otherDrafts.value.filter(item => item.client_uuid !== uid)
     }
-    const removal = draftWrites.then(() => removeOffline(`${account}:draft:${uid}`))
-    draftWrites = removal.catch(() => {})
+    const removal = draftWrites.then(() => safeRemoveOffline(`${account}:draft:${uid}`))
+    draftWrites = removal.then(() => undefined, () => undefined)
     return removal
   }
 
   function retireDraft(account: string, uid: string) {
-    void removeDraft(account, uid).catch(() => {})
+    void removeDraft(account, uid)
   }
 
   async function deleteOlderDrafts(keepUid: string, confirmedDrafts: readonly { client_uuid: string; updatedAt: number }[]) {
@@ -382,15 +460,16 @@ export function useSession() {
       }
 
       if (draft.value?.client_uuid === candidate.client_uuid) clearTimeout(draftTimer)
-      await api.deleteDraft(candidate.client_uuid, candidate.serverRevision)
-      await removeDraft(account, candidate.client_uuid).catch(() => {
+      await withTimeout(api.deleteDraft(candidate.client_uuid, candidate.serverRevision))
+      const removed = await removeDraft(account, candidate.client_uuid)
+      if (!removed) {
         throw new ApiError({ status: 400, code: 'storage', detail: 'Сервер удалил черновик, но браузер не смог удалить копию на устройстве.' })
-      })
+      }
     }
   }
 
   async function reconcileDrafts(account: string) {
-    const remote = await api.getDraft().catch((error: unknown) => {
+    const remote = await withTimeout(api.getDraft()).catch((error: unknown) => {
       if (!(error instanceof ApiError && error.status === 404) && user.value === account) syncError.value ||= messageFor(error)
       return null
     })
@@ -399,11 +478,10 @@ export function useSession() {
     const starts = resumableDrafts.value.map(item => Date.parse(item.started_at))
     if (remote?.data.client_uuid) starts.push(Date.parse(String(remote.data.started_at || remote.updated_at)))
     if (starts.length) {
-      // Include the previous local day to cover records filled in another time zone.
       const earliest = Math.min(...starts.filter(Number.isFinite))
       const from = Number.isFinite(earliest) ? dateKey(new Date(earliest - 86_400_000)) : undefined
       const candidates = new Set([...resumableDrafts.value.map(item => item.client_uuid), String(remote?.data.client_uuid ?? '')])
-      const records = await api.getAssessments({ from }).catch(() => [])
+      const records = await withTimeout(api.getAssessments({ from })).catch(() => [])
       if (user.value !== account) return
       for (const row of records) {
         if (typeof row.client_uuid === 'string' && candidates.has(row.client_uuid)) retireDraft(account, row.client_uuid)
@@ -443,39 +521,64 @@ export function useSession() {
   }
 
   async function saveProfile(data: ProfilePayload) {
-    profile.value = await api.updateProfile(data, 'PUT')
+    profile.value = await withTimeout(api.updateProfile(data, 'PUT'))
     await refreshHome().catch(() => {})
   }
 
+  function buildContext(cfg: PublicSettings, preserve?: AssessmentContext): AssessmentContext {
+    if (preserve) {
+      return {
+        ...snapshot(preserve),
+        settings: snapshot(preserve.settings),
+      }
+    }
+    return {
+      settings: snapshot(cfg),
+      settingsVersion,
+      rulesContext,
+      formVersion,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      profileContext: profile.value.assessment_context,
+      previousDay: home.value?.last_assessment ? assessmentDay(home.value.last_assessment) : undefined,
+    }
+  }
+
   function persistDraft(account: string, current: Draft) {
+    if (storageBlocked.value) {
+      if (draft.value === current) status.value = 'Хранилище браузера недоступно — черновик сохранён только в текущей вкладке.'
+      return
+    }
     const copy = snapshot(current)
-    const write = draftWrites.then(() => saveOffline(`${account}:draft:${copy.client_uuid}`, copy))
-    draftWrites = write.catch(() => {})
-    void write.then(() => {
-      if (draft.value === current) status.value = 'Черновик сохранён на устройстве'
-    }, () => {
-      if (draft.value === current) status.value = 'Браузер не сохранил черновик. Оставьте страницу открытой.'
+    const write = draftWrites.then(() => safeSaveOffline(`${account}:draft:${copy.client_uuid}`, copy))
+    draftWrites = write.then(() => undefined, () => undefined)
+    void write.then(saved => {
+      if (draft.value !== current) return
+      status.value = saved
+        ? 'Черновик сохранён на устройстве'
+        : 'Хранилище браузера недоступно — черновик сохранён только в текущей вкладке.'
     })
   }
 
   function saveDraft(answers: Partial<Answers>, step: number): Draft {
     const current = draft.value && !isClosedDraft(draft.value.client_uuid) && draft.value.expiresAt > Date.now() ? draft.value : null
-    const cfg = settings.value ?? current?.context?.settings
-    const context = current?.context ?? (cfg && {
-      settings: snapshot(cfg), settingsVersion: current ? 0 : settingsVersion, rulesContext: current ? undefined : rulesContext,
-      formVersion: current ? 1 : formVersion,
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      profileContext: profile.value.assessment_context, previousDay: home.value?.last_assessment ? assessmentDay(home.value.last_assessment) : undefined,
-    }) ?? undefined
+    const cfg = current?.context?.settings ?? settings.value
+    const context = cfg ? buildContext(cfg, current?.context) : undefined
     const value: Draft = {
-      context, serverRevision: current?.serverRevision,
-      answers: snapshot(answers), step, client_uuid: current?.client_uuid ?? crypto.randomUUID(),
-      started_at: current?.started_at ?? new Date().toISOString(), updatedAt: Date.now(),
-      expiresAt: Date.now() + (context?.settings.drafts.ttl_hours ?? 72) * 3600000, dirty: true,
+      context,
+      serverRevision: current?.serverRevision,
+      answers: snapshot(answers),
+      step,
+      client_uuid: current?.client_uuid ?? crypto.randomUUID(),
+      started_at: current?.started_at ?? new Date().toISOString(),
+      updatedAt: Date.now(),
+      expiresAt: Date.now() + (context?.settings.drafts.ttl_hours ?? 72) * 3600000,
+      dirty: true,
     }
     draft.value = value
     const account = user.value
-    status.value = 'Сохраняем черновик…'
+    status.value = storageBlocked.value
+      ? 'Хранилище браузера недоступно — черновик сохранён только в текущей вкладке.'
+      : 'Сохраняем черновик…'
     if (account) persistDraft(account, draft.value)
     clearTimeout(draftTimer)
     if (online.value) draftTimer = window.setTimeout(() => { void syncDraft() }, 650)
@@ -490,12 +593,12 @@ export function useSession() {
     const { answers, step, client_uuid, started_at, context } = current
     draftRequest = (async () => {
       try {
-        const saved = await api.saveDraft({ ...answers, step, client_uuid, started_at, context }, current.serverRevision)
+        const saved = await withTimeout(api.saveDraft({ ...answers, step, client_uuid, started_at, context }, current.serverRevision))
         const latest = draft.value
         if (user.value === account && latest?.client_uuid === client_uuid) {
           latest.serverRevision = saved.updated_at
           if (latest === current) {
-            latest.dirty = false
+            if (!storageBlocked.value) latest.dirty = false
             latest.expiresAt = Date.parse(saved.expires_at)
           }
           persistDraft(account, latest)
@@ -518,45 +621,57 @@ export function useSession() {
     draft.value = null
     status.value = ''
     if (account && uid) {
-      draftWrites = draftWrites.then(() => removeOffline(`${account}:draft:${uid}`)).catch(() => {})
+      const removal = draftWrites.then(() => safeRemoveOffline(`${account}:draft:${uid}`))
+      draftWrites = removal.then(() => undefined, () => undefined)
     }
   }
 
   function selectDraft(uid: string) {
-    if (draft.value?.client_uuid === uid) return
-    const next = resumableDrafts.value.find(item => item.client_uuid === uid)
-    if (!next) return
+    const candidate = resumableDrafts.value.find(item => item.client_uuid === uid)
+    if (!candidate) return
     clearTimeout(draftTimer)
-    if (draft.value) otherDrafts.value.push(draft.value)
-    otherDrafts.value = otherDrafts.value.filter(item => item.client_uuid !== uid)
-    draft.value = next
-    status.value = 'Черновик сохранён на устройстве'
+    if (draft.value && draft.value.client_uuid !== uid && resumableDrafts.value.includes(draft.value)) {
+      otherDrafts.value = [draft.value, ...otherDrafts.value.filter(item => item.client_uuid !== draft.value!.client_uuid && item.client_uuid !== uid)]
+    } else {
+      otherDrafts.value = otherDrafts.value.filter(item => item.client_uuid !== uid)
+    }
+    draft.value = candidate
+    status.value = storageBlocked.value
+      ? 'Хранилище браузера недоступно — черновик работает только в текущей вкладке.'
+      : 'Черновик сохранён на устройстве'
   }
 
   function startNewDraft() {
     clearTimeout(draftTimer)
-    if (draft.value && resumableDrafts.value.includes(draft.value)) otherDrafts.value.unshift(draft.value)
+    if (draft.value && resumableDrafts.value.includes(draft.value)) {
+      otherDrafts.value = [draft.value, ...otherDrafts.value.filter(item => item.client_uuid !== draft.value!.client_uuid)]
+    }
     draft.value = null
     status.value = ''
   }
 
   function copyPending(uid: string) {
     const entry = queue.value.find(row => row.request.client_uuid === uid)
-    if (!entry || !settings.value) return false
+    const cfg = entry?.context?.settings ?? settings.value
+    if (!entry || !cfg) return false
     const answers = snapshot(entry.request.answers) as unknown as Answers
-    if ((entry.request.form_version ?? 1) !== formVersion) {
-      for (const key of ['q2_3', 'q2_4', 'q4_4', 'q5_4']) delete answers[key]
+    const targetFormVersion = entry.context?.formVersion ?? formVersion
+    if ((entry.request.form_version ?? 1) !== targetFormVersion) {
+      for (const field of ['q2_3', 'q2_4', 'q4_4', 'q5_4']) delete answers[field as keyof Answers]
     }
-    if (draft.value) otherDrafts.value.push(draft.value)
+    if (draft.value && resumableDrafts.value.includes(draft.value)) {
+      otherDrafts.value = [draft.value, ...otherDrafts.value.filter(item => item.client_uuid !== draft.value!.client_uuid)]
+    }
     draft.value = null
-    saveDraft(answers, 1)
+    const created = saveDraft(answers, 1)
+    if (entry.context) created.context = buildContext(cfg, entry.context)
     return true
   }
 
   async function discardPending(uid: string) {
     const account = user.value
     if (!account || completion) return
-    await removeOffline(`${account}:queue:${uid}`)
+    await safeRemoveOffline(`${account}:queue:${uid}`)
     queue.value = queue.value.filter(row => row.request.client_uuid !== uid)
     delete queueErrors.value[uid]
     if (lastResult.value?.client_uuid === uid) lastResult.value = null
@@ -579,8 +694,8 @@ export function useSession() {
         if (user.value !== account || !authenticated.value) break
         const uid = entry.request.client_uuid
         try {
-          const result = await api.createAssessment(entry.request) as unknown as Result
-          await removeOffline(`${account}:queue:${uid}`)
+          const result = await withTimeout(api.createAssessment(entry.request)) as unknown as Result
+          await safeRemoveOffline(`${account}:queue:${uid}`)
           if (user.value !== account) break
           queue.value = queue.value.filter(row => row.request.client_uuid !== uid)
           delete queueErrors.value[uid]
@@ -595,7 +710,7 @@ export function useSession() {
       }
       if (user.value !== account) return
       syncError.value = failure
-      if (sent) await refreshHome().catch(() => cacheAccount(account).catch(() => {}))
+      if (sent) await refreshHome().catch(() => cacheAccount(account))
       await syncDraft()
     })()
     try { await completion } finally { completion = undefined }
@@ -606,7 +721,7 @@ export function useSession() {
     while (draftRequest) await draftRequest
     const current = draft.value
     const account = user.value
-    const cfg = activeSettings.value
+    const cfg = current?.context?.settings ?? activeSettings.value
     if (!current || !account || !cfg) throw new Error('Нет черновика или настроек')
     const context = current.context
     const request: AssessmentCompleteRequest = {
@@ -616,15 +731,17 @@ export function useSession() {
     }
     const calculated = { ...localResult(request, cfg), client_uuid: request.client_uuid }
     const entry = { request, result: calculated, context }
-    try { await persistQueue(account, entry) } catch {
-      // При недоступном хранилище отправляем напрямую только при рабочем сеансе.
+    try {
+      await persistQueue(account, entry)
+    } catch {
+      markStorageBlocked()
       if (!online.value || !authenticated.value) throw new ApiError({
         status: 400, code: 'storage', detail: 'Браузер не сохранил ответы. Оставьте анкету открытой до восстановления связи.',
       })
-      const result = await api.createAssessment(request) as unknown as Result
+      const result = await withTimeout(api.createAssessment(request)) as unknown as Result
       retireDraft(account, request.client_uuid)
       lastResult.value = lastCompleted.value = { ...result, client_uuid: request.client_uuid }
-      await refreshHome().catch(() => cacheAccount(account).catch(() => {}))
+      await refreshHome().catch(() => cacheAccount(account))
       return { result: lastResult.value, queued: false }
     }
     queue.value.push(entry)
@@ -651,12 +768,12 @@ export function useSession() {
     const version = sessionVersion
     browserCheck = (async () => {
       try {
-        let { user_code: code } = await api.getBrowserSession()
+        let { user_code: code } = await withTimeout(api.getBrowserSession())
         if (version !== sessionVersion) return
         const pending = localStorage.getItem(pendingLogoutKey)
         if (pending) {
           if (code === pending) {
-            await api.leaveBrowserSession(pending)
+            await withTimeout(api.leaveBrowserSession(pending))
             code = null
           }
           if (localStorage.getItem(pendingLogoutKey) === pending) localStorage.removeItem(pendingLogoutKey)
@@ -665,7 +782,6 @@ export function useSession() {
         if (!code) clearIdentity()
         else if (code !== user.value || !authenticated.value) await enterAccount(code)
       } catch {
-        // A failed network request cannot establish that the server session ended.
       } finally {
         browserCheck = undefined
       }
@@ -683,17 +799,17 @@ export function useSession() {
       if (online.value) {
         await disconnectPush(api).catch(() => {})
         try {
-          await api.leaveBrowserSession(account)
+          await withTimeout(api.leaveBrowserSession(account))
           if (localStorage.getItem(pendingLogoutKey) === account) localStorage.removeItem(pendingLogoutKey)
-        } catch { /* Retry when the browser reconnects. */ }
+        } catch {}
       } else await disconnectPush().catch(() => {})
     } else if (!accountDeleted && online.value && authenticated.value) {
       await disconnectPush(api).catch(() => {})
-      await api.logout().catch(() => {})
+      await withTimeout(api.logout()).catch(() => {})
     } else await disconnectPush().catch(() => {})
     clearIdentity()
     await draftWrites
-    if (accountDeleted && account) await removeOffline(`${account}:`, true)
+    if (accountDeleted && account) await safeRemoveOffline(`${account}:`, true)
   }
 
   async function start() {
@@ -714,8 +830,14 @@ export function useSession() {
     await loadAccount()
   }
 
-  window.addEventListener('offline', () => { online.value = false })
-  window.addEventListener('online', () => { online.value = true; void trySync() })
+  window.addEventListener('offline', () => {
+    online.value = false
+    updateOfflineReadiness()
+  })
+  window.addEventListener('online', () => {
+    online.value = true
+    void trySync()
+  })
   if (browserMode) {
     window.addEventListener('storage', event => {
       if (event.key === offlineUserKey) {
@@ -730,7 +852,7 @@ export function useSession() {
   void start()
   return {
     api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, authenticated, starting,
-    status, syncError, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
+    status, syncError, storageBlocked, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
     selectDraft, startNewDraft, copyPending, discardPending, deleteOlderDrafts,
     expireDraft: forgetDraft, complete, synchronize, logout,
   }

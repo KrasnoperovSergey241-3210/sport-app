@@ -9,6 +9,8 @@ environ.Env.read_env(BASE_DIR / ".env")
 
 SECRET_KEY = env("SECRET_KEY")
 DEBUG = env("DEBUG")
+SEEDDB_ENABLED = env.bool("SEEDDB_ENABLED", default=False)
+SEEDDB_ENVIRONMENT = env("SEEDDB_ENVIRONMENT", default="")
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
 
 INSTALLED_APPS = [

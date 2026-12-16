@@ -11,6 +11,8 @@ services:
       SECRET_KEY: sport-app-test-only-fixed-placeholder
       SESSION_COOKIE_NAME: sport_test_sessionid
       CSRF_COOKIE_NAME: sport_test_csrftoken
+      SEEDDB_ENABLED: "True"
+      SEEDDB_ENVIRONMENT: test
   web:
     build:
       target: serve

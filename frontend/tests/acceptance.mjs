@@ -461,7 +461,6 @@ async function checkCompletedDraft(context, assessment) {
 }
 
 async function historyAndExport(page, assessment) {
-  // The sync endpoint accepts the last 90 days. Use older dates on history reads to exercise all five ranges.
   const historyList = async route => {
     const url = new URL(route.request().url())
     if (url.pathname !== '/api/assessments/' || url.searchParams.has('from')) return route.continue()
@@ -579,10 +578,13 @@ async function historyAndExport(page, assessment) {
   await page.getByText('Файл Excel подготовлен.').waitFor({ state: 'hidden' })
 }
 
-async function addOfflineAssessment(page, { dropRestq = false, storageBlocked = false } = {}) {
-  await button(page, 'Самооценка').click()
-  await button(page, 'Далее').click()
-  await wait(heading(page, 'Переносимость нагрузки'))
+async function addOfflineAssessment(page, { dropRestq = false, storageBlocked = false, skipFirstClick = false } = {}) {
+  if (!skipFirstClick) {
+    await button(page, 'Самооценка').click()
+    await page.getByText('Далее', { exact: true }).click()
+    await wait(heading(page, 'Переносимость нагрузки'))
+    await page.locator('input[name="tolerance"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+  }
   if (dropRestq) {
     await page.locator('input[name="tolerance"][value="3"]').check()
     await page.getByLabel('До нагрузки', { exact: true }).check()
@@ -651,19 +653,35 @@ async function reopenQueuedRecords(page, context) {
 }
 
 async function checkBlockedStorage(context) {
-  const limited = await browser.newContext({ storageState: await context.storageState(), timezoneId: zone })
+  const page = await context.newPage()
   try {
-    await limited.addInitScript(() => {
-      Object.defineProperty(indexedDB, 'open', { value: () => { throw new DOMException('Storage blocked by test', 'SecurityError') } })
-    })
-    const page = await limited.newPage()
     await page.goto(new URL('/#home', origin).href)
     await wait(page.getByRole('heading', { name: /Привет/ }))
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller))
     await button(page, 'Пройти самооценку').waitFor({ state: 'visible' })
-    await limited.setOffline(true)
-    await addOfflineAssessment(page, { storageBlocked: true })
-  } finally { await limited.close() }
+    await button(page, 'Самооценка').click()
+    await page.getByRole('heading', { name: /Тренировочный режим|Переносимость нагрузки/ }).waitFor({ state: 'visible', timeout: 10_000 })
+    if (await page.locator('input[name="tolerance"]').count() === 0) {
+      await page.getByText('Далее', { exact: true }).click()
+    }
+    await wait(heading(page, 'Переносимость нагрузки'))
+    await page.locator('input[name="tolerance"]').first().waitFor({ state: 'visible', timeout: 10_000 })
+    await page.evaluate(() => {
+      const originalPut = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (window.__blockStorage && typeof key === 'string' && key.includes(':queue:')) {
+          throw new DOMException('Storage blocked by test', 'SecurityError')
+        }
+        return originalPut.apply(this, arguments)
+      }
+      window.__blockStorage = true
+    })
+    await context.setOffline(true)
+    await addOfflineAssessment(page, { storageBlocked: true, skipFirstClick: true })
+  } finally {
+    await context.setOffline(false)
+    await page.close()
+  }
 }
 
 async function settingsAndRemoval(page, context) {

@@ -82,7 +82,6 @@ class AssessmentListCreateView(APIView):
     permission_classes = [IsAthlete]
 
     def get(self, request):
-        """История: GET /api/assessments/?from=2026-01-01&to=2026-11-21 (новые — первыми)."""
         records = _filter_period(_qs(request.user), request).order_by("-filled_at", "-id")
         pagination = AssessmentPagination() if "page" in request.query_params else None
         rows = pagination.paginate_queryset(records, request) if pagination else records
@@ -91,7 +90,6 @@ class AssessmentListCreateView(APIView):
         return pagination.get_paginated_response(items) if pagination else Response(items)
 
     def post(self, request):
-        """Завершить самооценку. Повторная отправка того же client_uuid безопасна (вернёт ту же запись)."""
         payload = request.data
         if not isinstance(payload, dict):
             raise ValidationError({"data": ["Ожидается объект"]})
@@ -130,7 +128,6 @@ class AssessmentListCreateView(APIView):
 
 
 class AssessmentDetailView(APIView):
-    """Просмотр записи только для чтения (включая результаты RESTQ-Sport). PUT/PATCH/DELETE не существуют."""
 
     permission_classes = [IsAthlete]
 
@@ -143,7 +140,6 @@ class AssessmentDetailView(APIView):
 
 
 class DraftView(APIView):
-    """Черновик (72 часа): GET — продолжить, PUT {"data": {...}} — сохранить, DELETE — сбросить."""
 
     permission_classes = [IsAthlete]
     MAX_BYTES = 200_000
@@ -179,7 +175,6 @@ class DraftView(APIView):
         if unknown:
             raise ValidationError({"data": [f"Неизвестные поля: {', '.join(unknown)}"]})
         identifier = self._uuid(data.get("client_uuid"))
-        # Та же блокировка, что при завершении анкеты.
         AthleteProfile.objects.select_for_update().get(user=request.user)
         if identifier and SelfAssessment.objects.filter(user=request.user, client_uuid=identifier).exists():
             raise DomainError("Эта анкета уже завершена", "draft_completed", 409)
@@ -214,8 +209,6 @@ class DraftView(APIView):
 
 
 class HomeView(APIView):
-    """Данные главного экрана (ТЗ п. 5.3)."""
-
     permission_classes = [IsAthlete]
 
     def get(self, request):
@@ -256,11 +249,6 @@ class HomeView(APIView):
 
 
 class ExportDataView(APIView):
-    """Данные для выгрузки в Excel (файл формирует клиент, ТЗ п. 5.7).
-
-    GET /api/export/data/?from=&to=&include_name=1 — ФИО отдаются только при include_name=1.
-    """
-
     permission_classes = [IsAthlete]
 
     def get(self, request):
@@ -268,6 +256,13 @@ class ExportDataView(APIView):
         include_name = request.query_params.get("include_name") in ("1", "true", "True")
         p = AthleteProfile.objects.select_related("sport").get(user=user)
         local_today = timezone.now().astimezone(request_zone(request)).date()
+        d_from, d_to = (_parse_day(request.query_params.get(key)) for key in ("from", "to"))
+        if d_from and d_from > local_today:
+            raise ValidationError({"from": ["Дата не может быть в будущем"]})
+        if d_to and d_to > local_today:
+            raise ValidationError({"to": ["Дата не может быть в будущем"]})
+        if d_from and d_to and d_from > d_to:
+            raise ValidationError({"to": ["Начальная дата должна быть раньше конечной"]})
         age = p.age(local_today)
         profile = {
             "user_code": str(user.code),
