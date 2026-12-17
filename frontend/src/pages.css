@@ -38,8 +38,14 @@
 .sport-fit { justify-self: start; }
 .sport-link { text-decoration: underline; text-underline-offset: .15em; }
 .sport-instruction { white-space: pre-line; }
-.sport-guide { display: block; max-width: 680px; }
+
+.sport-guide {
+  display: block;
+  max-width: 680px;
+  margin-block: 32px;
+}
 .sport-guide img { display: block; max-width: 100%; height: auto; }
+
 .sport-privacy { display: grid; gap: 6px; }
 .sport-privacy p { overflow-wrap: anywhere; }
 .sport-restq { padding: clamp(9px, 2vw, 20px); border: 1px solid var(--sport-border); border-radius: 12px; background: var(--sport-subtle); }
@@ -49,7 +55,106 @@
 .sport-restq .rating-row .option { min-width: 0; }
 .sport-restq .rating-row .option span { min-height: 44px; padding-inline: 0; }
 .sport-rating + .sport-rating { border-top: 1px solid var(--sport-border); padding-top: 8px; }
-.sport-frequency { display: flex; flex-wrap: wrap; gap: 4px 13px; padding: 0; margin: 0; font-size: .86rem; list-style: none; }
+
+/* Отступы у радио «До нагрузки / После нагрузки» — одинаковые 12px сверху и снизу */
+.restq-timing {
+  margin-top: 12px;
+  margin-bottom: 7px;
+}
+
+.mt-20 {margin-top: 20px;}
+.mb-5 { margin-bottom: 5px; }
+
+.restq-timing legend { margin-bottom: 5px; font-weight: 650; }
+.restq-timing-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+}
+.restq-timing-options .check-label {
+  margin-block: 1px;
+  align-items: center;
+}
+
+/* Комментарий (необязательно) — margin-top 5px, слово «необязательно» с отступом 3px */
+.sport-comment {
+  margin-top: 5px;
+  display: grid;
+  gap: 5px;
+}
+.sport-comment > * {
+  margin-top: 0;
+}
+.sport-comment .optional {
+  margin: 0 0 0 3px;
+  display: inline;
+}
+
+/* Плавное «Пояснение» — порядок: стрелка → иконка i → текст */
+.choice-help-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px 0;
+  margin-top: 6px;
+}
+.choice-help-arrow {
+  flex: 0 0 auto;
+  display: inline-block;
+  order: 1;
+  width: .55em;
+  height: .55em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .2s ease;
+}
+.choice-help-toggle.is-open .choice-help-arrow {
+  transform: rotate(45deg);
+}
+.choice-help-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  order: 2;
+}
+.choice-help-toggle > span:last-child {
+  order: 3;
+}
+.choice-help-body {
+  overflow: hidden;
+  height: 0;
+  opacity: 0;
+  transition: height .3s ease, opacity .25s ease;
+}
+.choice-help-body > * { min-height: 0; }
+.choice-help-body .question-help-text {
+  margin: 8px 0 0;
+  color: var(--muted);
+}
+
+/* Кнопка RESTQ — отступ на 5px меньше */
+.sport-restq .sport-options {
+  margin-top: 5px;
+}
+.sport-restq .sport-options .button {
+  margin-top: 0;
+}
+
+.sport-frequency-line {
+  margin: 10px 0 0;
+  font-size: .86rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .sport-restq-blocks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .sport-chart-block { display: grid; align-content: start; gap: 12px; min-width: 0; border: 1px solid var(--sport-border); border-radius: 12px; padding: 14px; }
 .sport-chart-block h3 { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 1.02rem; }
@@ -69,10 +174,52 @@
 .sport-answer-list div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: baseline; gap: 6px 16px; padding: 10px 0; border-top: 1px solid var(--line); }
 .sport-answer-list dd { margin: 0; font-weight: 650; }
 .sport-answer-list dt, .sport-answer-list dd { overflow-wrap: anywhere; }
-.sport-details { border: 1px solid var(--sport-border); border-radius: 9px; padding: 9px 10px; }
-.sport-details summary { font-weight: 650; cursor: pointer; min-height: 32px; }
-.sport-details[open] > :is(h3, p, .sport-data-list, .sport-answer-list, .sport-table-wrap) { margin-top: 10px; }
+
+.sport-details {
+  border: 1px solid var(--sport-border);
+  border-radius: 9px;
+  padding: 9px 10px;
+}
+.sport-details-summary {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 32px;
+}
+.sport-details-arrow {
+  flex: 0 0 auto;
+  width: .6em;
+  height: .6em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform .22s ease;
+}
+.sport-details.is-open .sport-details-arrow {
+  transform: rotate(45deg);
+}
+.sport-details-body {
+  overflow: hidden;
+  height: 0;
+  opacity: 0;
+  transition: height .3s ease, opacity .25s ease;
+}
+.sport-details-body > * { min-height: 0; }
+.sport-details.is-open .sport-details-body {
+  margin-top: 16px;
+}
+
 .sport-details li + li { margin-top: 5px; }
+
 .sport-history-chart { display: grid; gap: 10px; min-width: 0; }
 .sport-history-plot { position: relative; min-width: 0; }
 .sport-history-plot svg { display: block; width: 100%; height: auto; }
@@ -104,8 +251,8 @@
 .sport-table th { background: var(--sport-subtle); }
 .sport-danger { background: var(--sport-danger); color: white; }
 .sport-danger:hover { text-decoration: underline; }
+#sport-help-title {margin-bottom: 15px;}
 
-/* The existing shell uses a sticky sidebar and keeps its theme colors on individual controls. */
 :root .sidebar { overflow-y: auto; }
 :root :focus-visible { outline-color: var(--sport-focus); }
 :root .option input:focus-visible + span { outline-color: var(--sport-focus); }

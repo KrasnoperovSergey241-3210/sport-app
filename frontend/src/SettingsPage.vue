@@ -156,7 +156,7 @@ async function deleteAccount() {
     </section>
     <section class="surface form-panel form-stack"><h2>Политика конфиденциальности</h2>
       <PrivacyInfo :api="api" />
-      <p v-if="policyVersion" class="muted">Версия политики при согласии — {{ policyVersion }}.</p>
+      <p v-if="policyVersion" class="muted">Версия политики при согласии – {{ policyVersion }}.</p>
     </section>
     <section class="surface form-panel form-stack">
       <h2>Удаление аккаунта</h2>

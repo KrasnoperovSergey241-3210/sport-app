@@ -344,7 +344,7 @@ async function exit() {
       <Transition name="page" mode="out-in">
         <div v-if="effectivePage === 'welcome'" key="welcome" class="public-landing">
           <section class="public-hero hero">
-            <div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Дневник спортсмена</span><h1>Самоконтроль<br />спортсмена</h1><button class="button light" @click="go('register')">Создать аккаунт</button><p class="age-note">Для спортсменов от 18 лет</p></div>
+            <div class="hero-content"><span class="hero-tag"><Icon name="pulse" :size="17" /> Дневник спортсмена</span><h1>Самоконтроль<br />спортсмена</h1><button class="mt-20 button light" @click="go('register')">Создать аккаунт</button><p class="age-note">Для спортсменов от 18 лет</p></div>
           </section>
           <AboutApplication :about="settings?.texts.about" />
         </div>
