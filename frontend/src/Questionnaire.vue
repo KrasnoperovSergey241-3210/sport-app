@@ -154,7 +154,7 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
             <fieldset v-if="step === 2" class="rating">
               <legend>Как вы оцениваете переносимость тренировочной нагрузки?</legend>
               <div class="rating-row"><label v-for="n in 5" :key="n" class="option"><input v-model="answers.tolerance" type="radio" name="tolerance" :value="n" /><span>{{ n }}</span></label></div>
-              <div class="rating-scale"><span>1 — очень плохо</span><span>5 — очень хорошо</span></div>
+              <div class="rating-scale"><span>1 – очень плохо</span><span>5 – очень хорошо</span></div>
             </fieldset>
             <label v-if="step === 4 && formVersion > 1">
               Как часто вы болели за последние 6 месяцев?
@@ -218,7 +218,7 @@ function setRestq(value: RestqAnswers) { answers.value.restq = value }
                 <label>Дата измерения<input v-model="answers.hrv.date" type="date" :max="today" /></label>
               </div>
             </template>
-            <label v-if="step >= 2 && step <= 6">Комментарий <span class="optional">необязательно</span><textarea v-model="answers[`comment_${step}`]" rows="3" maxlength="2000" placeholder="Добавьте детали, если хотите" /></label>
+            <label v-if="step >= 2 && step <= 6">Комментарий <span class="optional mb-5">необязательно</span><textarea v-model="answers[`comment_${step}`]" rows="3" maxlength="2000" placeholder="Добавьте детали, если хотите" /></label>
             <div v-if="step === 2 && showRestq" ref="restqSection" tabindex="-1" class="wizard-restq">
               <slot name="restq" :current="answers.restq" :save="setRestq" />
             </div>

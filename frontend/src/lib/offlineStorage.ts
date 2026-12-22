@@ -5,10 +5,14 @@ let key: Promise<CryptoKey> | undefined
 
 function openDatabase() {
   database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('sport-pulse-offline', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('records')
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
+    try {
+      const request = indexedDB.open('sport-pulse-offline', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('records')
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    } catch (error) {
+      reject(error)
+    }
   })
   return database
 }

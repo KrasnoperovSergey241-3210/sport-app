@@ -133,7 +133,10 @@ async function submit() {
       <div class="field-grid three">
         <label>Фамилия<input v-model.trim="data.last_name" autocomplete="family-name" maxlength="100" required /></label>
         <label>Имя<input v-model.trim="data.first_name" autocomplete="given-name" maxlength="100" required /></label>
-        <label>Отчество <span class="optional">необязательно</span><input v-model.trim="data.middle_name" autocomplete="additional-name" maxlength="100" /></label>
+        <label>
+          <span class="field-label">Отчество <span class="optional">необязательно</span></span>
+          <input v-model.trim="data.middle_name" autocomplete="additional-name" maxlength="100" />
+        </label>
       </div>
       <div class="field-grid">
         <label>Дата рождения<input v-model="data.birth_date" type="date" min="1900-01-01" :max="dateKey()" autocomplete="bday" required /></label>
