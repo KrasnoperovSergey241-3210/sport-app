@@ -39,7 +39,7 @@ def apply_profile_update(user, values: dict, changed_at=None) -> AthleteProfile:
 
 
 def get_names(user) -> dict:
-    ident = Identity.objects.filter(code=user.code).first()
+    ident = Identity.objects.filter(code=user.code).only("last_name", "first_name", "middle_name").first()
     if not ident:
         return {"last_name": "", "first_name": "", "middle_name": ""}
     return {"last_name": ident.last_name, "first_name": ident.first_name, "middle_name": ident.middle_name}

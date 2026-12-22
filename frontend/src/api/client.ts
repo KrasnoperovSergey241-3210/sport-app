@@ -63,6 +63,7 @@ export interface SportItem {
 }
 
 export interface ProfilePayload {
+  avatar?: string;
   last_name?: string;
   first_name?: string;
   middle_name?: string;
@@ -394,6 +395,10 @@ export class SportApiClient {
 
   updateProfile(payload: ProfilePayload, method: "PUT" | "PATCH" = "PATCH") {
     return this.request<ProfilePayload>("/api/profile/", { method, body: payload, query: { tz: Intl.DateTimeFormat().resolvedOptions().timeZone } });
+  }
+
+  updateAvatar(avatar: string) {
+    return this.request<{ avatar: string }>("/api/profile/avatar/", { method: "PUT", body: { avatar } });
   }
 
   setSeasonPeriod(

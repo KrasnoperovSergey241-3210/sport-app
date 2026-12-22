@@ -20,7 +20,6 @@ import PinGate from './PinGate.vue'
 import { reportHints, resultReport } from './lib/restq'
 import { useAppearance } from './lib/appearance'
 import { usePin } from './lib/pin'
-import dashboardPhoto from './assets/dashboard-runner.jpg'
 
 const pages = ['welcome', 'register', 'login', 'home', 'profile', 'assessment', 'result', 'history', 'export', 'help', 'settings'] as const
 type Page = typeof pages[number]
@@ -374,7 +373,8 @@ async function exit() {
         <button class="text-button mobile-settings" @click="go('settings')">Настройки</button>
         <span class="top-date"><Icon name="calendar" :size="17" />{{ dateLabel }}</span>
         <button class="avatar" aria-label="Мой профиль" :disabled="busy" @click="go('profile')">
-          <span v-if="avatarInitials" aria-hidden="true">{{ avatarInitials }}</span>
+          <img v-if="profile.avatar" :src="profile.avatar" alt="" />
+          <span v-else-if="avatarInitials" aria-hidden="true">{{ avatarInitials }}</span>
           <Icon v-else name="user" :size="18" />
         </button>
       </header>
@@ -406,7 +406,7 @@ async function exit() {
         <section v-if="effectivePage === 'home'" key="home" class="dashboard">
           <div class="dashboard-heading"><h1>{{ profile.first_name || home?.first_name ? `Привет, ${profile.first_name || home?.first_name}!` : 'Самоконтроль спортсмена' }}</h1><p>Ваше самочувствие и тренировочный сезон</p></div>
           <section class="dashboard-hero" aria-labelledby="dashboard-assessment">
-            <img class="dashboard-photo" :src="dashboardPhoto" alt="" width="1536" height="1024" fetchpriority="high" />
+            <img class="dashboard-photo" src="/runner.webp" alt="" width="1672" height="941" fetchpriority="high" />
             <div class="dashboard-hero-content">
               <span v-if="dashboardDraft" class="dashboard-hero-status"><Icon name="clock" :size="16" /> Раздел {{ dashboardDraft.step }} из {{ steps.length }}</span>
               <h2 id="dashboard-assessment" v-if="dashboardDraft">Продолжите <span>самооценку</span></h2>
@@ -525,7 +525,7 @@ async function exit() {
           </div>
           <TrendChart v-if="latest" :entries="trendEntries" />
         </section>
-        <ProfileForm v-else-if="effectivePage === 'profile'" key="profile" :profile="profile" :sports="sports" :busy="busy" :error="error" :offline="!online || !session.authenticated.value" @save="saveProfile" />
+        <ProfileForm v-else-if="effectivePage === 'profile'" key="profile" :profile="profile" :sports="sports" :busy="busy" :error="error" :offline="!online || !session.authenticated.value" :save-avatar="session.saveAvatar" @save="saveProfile" />
         <Questionnaire v-else-if="effectivePage === 'assessment' && activeSettings" key="assessment" :profile="profile" :draft="draft" :settings="activeSettings" :previous-day="previousDay" :status="status" :busy="busy" :failure="error" @save="session.saveDraft" @complete="finish" @close="go('home')">
           <template #restq="{ current, save }"><RestqForm :current="current" :busy="busy" @save="save" /></template>
         </Questionnaire>

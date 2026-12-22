@@ -1,21 +1,24 @@
+import base64
 import uuid
 from datetime import date, timedelta
+from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.exceptions import PermissionDenied
 from django.db import connections
 from django.utils import timezone
+from PIL import Image
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import Consent, User
-from apps.accounts.services import process_account_deletion
+from apps.accounts.services import process_account_deletion, register_athlete
 from apps.assessments.models import SelfAssessment
 from apps.assessments.scoring import YESNO_FLAG_QUESTIONS, answer_key
 from apps.core.models import AuditLog
 from apps.pii.models import Identity, OneTimeCode
-from apps.profiles.models import Sport
+from apps.profiles.models import AthleteProfile, Sport
 
 pytestmark = pytest.mark.django_db(databases=["default", "pii"], transaction=True)
 PASSWORD = "Str0ng-pass-123"
@@ -122,6 +125,43 @@ def test_pii_is_in_separate_database(athlete):
     assert Identity.objects.using("pii").count() == 1
     assert "pii_identity" not in connections["default"].introspection.table_names()
     assert not any(f.name in ("email", "phone", "first_name", "last_name") for f in User._meta.get_fields())
+
+
+def test_profile_avatar_is_private_and_editable(athlete):
+    def photo(color):
+        output = BytesIO()
+        Image.new("RGB", (64, 64), color).save(output, format="JPEG")
+        return "data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+
+    url = "/api/profile/avatar/"
+    original_profile = athlete.get("/api/profile/").data
+    assert original_profile["avatar"] == ""
+    identity = Identity.objects.get(email=athlete.email)
+    profile_revision = AthleteProfile.objects.get(user__code=identity.code).updated_at
+    first = athlete.put(url, {"avatar": photo("purple")}, format="json")
+    assert first.status_code == 200
+    saved = athlete.get("/api/profile/")
+    assert saved.data["avatar"] == first.data["avatar"]
+    assert AthleteProfile.objects.get(user__code=identity.code).updated_at == profile_revision
+    assert "no-store" in saved["Cache-Control"]
+    assert Identity.objects.get(email=athlete.email).avatar == first.data["avatar"]
+    assert "avatar" not in athlete.get("/api/export/data/?include_name=1").data["profile"]
+    assert athlete.put(url, {"avatar": "data:image/jpeg;base64,SGVsbG8="}, format="json").status_code == 400
+    assert athlete.get("/api/profile/").data["avatar"] == first.data["avatar"]
+    assert APIClient().put(url, {"avatar": ""}, format="json").status_code == 401
+
+    admin = APIClient()
+    admin.force_authenticate(User.objects.create_superuser("avatar-admin", PASSWORD))
+    assert admin.put(url, {"avatar": ""}, format="json").status_code == 403
+    other = APIClient()
+    other.force_authenticate(register_athlete("email", "avatar-other@example.com", PASSWORD, date(1990, 1, 1)))
+    assert other.get("/api/profile/").data["avatar"] == ""
+    assert other.put(url, {"avatar": photo("green")}, format="json").status_code == 200
+    assert athlete.get("/api/profile/").data["avatar"] == first.data["avatar"]
+    replacement = athlete.put(url, {"avatar": photo("blue")}, format="json")
+    assert replacement.status_code == 200 and replacement.data["avatar"] != first.data["avatar"]
+    assert athlete.put(url, {"avatar": ""}, format="json").status_code == 200
+    assert athlete.get("/api/profile/").data["avatar"] == ""
 
 
 def test_login_wrong_password_and_lockout(athlete):

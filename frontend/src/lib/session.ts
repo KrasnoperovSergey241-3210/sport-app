@@ -525,6 +525,15 @@ export function useSession() {
     await refreshHome().catch(() => {})
   }
 
+  async function saveAvatar(avatar: string) {
+    const account = user.value
+    if (!account || !online.value || !authenticated.value) throw new Error('Нет подключения к аккаунту')
+    const saved = await withTimeout(api.updateAvatar(avatar))
+    if (user.value !== account) return
+    profile.value = { ...profile.value, avatar: saved.avatar }
+    await cacheAccount(account)
+  }
+
   function buildContext(cfg: PublicSettings, preserve?: AssessmentContext): AssessmentContext {
     if (preserve) {
       return {
@@ -852,7 +861,7 @@ export function useSession() {
   void start()
   return {
     api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, authenticated, starting,
-    status, syncError, storageBlocked, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
+    status, syncError, storageBlocked, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveAvatar, saveDraft,
     selectDraft, startNewDraft, copyPending, discardPending, deleteOlderDrafts,
     expireDraft: forgetDraft, complete, synchronize, logout,
   }

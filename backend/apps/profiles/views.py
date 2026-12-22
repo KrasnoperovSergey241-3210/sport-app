@@ -5,11 +5,13 @@ from rest_framework.views import APIView
 
 from apps.assessments.context import profile_context
 from apps.core.audit import audit
+from apps.core.errors import DomainError
 from apps.core.permissions import IsAthlete
 from apps.core.utils import request_zone
+from apps.pii.models import Identity
 
 from .models import AthleteProfile, ProfileChange, Sport
-from .serializers import NAME_FIELDS, ProfileChangeSerializer, ProfileSerializer, SeasonSerializer, SportSerializer
+from .serializers import AvatarSerializer, NAME_FIELDS, ProfileChangeSerializer, ProfileSerializer, SeasonSerializer, SportSerializer
 from .services import apply_profile_update, get_names, set_names
 
 
@@ -35,7 +37,8 @@ class ProfileView(APIView):
     def _response(self, request, p, names):
         data = ProfileSerializer(p, context={"names": names, "local_today": timezone.now().astimezone(request_zone(request)).date()}).data
         data["assessment_context"] = profile_context(p, request.user)
-        return Response(data)
+        data["avatar"] = Identity.objects.filter(code=request.user.code).values_list("avatar", flat=True).first() or ""
+        return Response(data, headers={"Cache-Control": "private, no-store"})
 
     def get(self, request):
         p = self._profile(request.user)
@@ -60,6 +63,19 @@ class ProfileView(APIView):
         p = apply_profile_update(request.user, data)
         audit(request, "update", "profile", request.user.code, fields=sorted(list(data) + list(names)))
         return self._response(request, p, get_names(request.user))
+
+
+class ProfileAvatarView(APIView):
+    permission_classes = [IsAthlete]
+
+    def put(self, request):
+        serializer = AvatarSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        avatar = serializer.validated_data["avatar"]
+        if not Identity.objects.filter(code=request.user.code).update(avatar=avatar):
+            raise DomainError("Профиль не найден", "profile_missing", 404)
+        audit(request, "update", "profile", request.user.code, fields=["avatar"])
+        return Response({"avatar": avatar}, headers={"Cache-Control": "private, no-store"})
 
 
 class SeasonView(APIView):

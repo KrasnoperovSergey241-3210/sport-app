@@ -1,4 +1,9 @@
+import base64
+import binascii
+from io import BytesIO
+
 from django.utils import timezone
+from PIL import Image, UnidentifiedImageError
 from rest_framework import serializers
 
 from apps.core.utils import age_on
@@ -108,6 +113,29 @@ class ProfileSerializer(serializers.ModelSerializer):
 
 class SeasonSerializer(serializers.Serializer):
     season_period = serializers.ChoiceField(choices=AthleteProfile.Season.choices)
+
+
+class AvatarSerializer(serializers.Serializer):
+    avatar = serializers.CharField(max_length=400_000, allow_blank=True, trim_whitespace=False)
+
+    def validate_avatar(self, value):
+        if not value:
+            return ""
+        prefix = "data:image/jpeg;base64,"
+        error = serializers.ValidationError("Выберите корректное изображение JPEG размером до 512 × 512 пикселей.")
+        if not value.startswith(prefix):
+            raise error
+        try:
+            image_bytes = base64.b64decode(value[len(prefix):], validate=True)
+            with Image.open(BytesIO(image_bytes), formats=["JPEG"]) as image:
+                if max(image.size) > 512:
+                    raise error
+                output = BytesIO()
+                with image.convert("RGB") as rgb:
+                    rgb.save(output, format="JPEG", quality=85)
+        except (binascii.Error, UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError) as exc:
+            raise error from exc
+        return prefix + base64.b64encode(output.getvalue()).decode("ascii")
 
 
 class ProfileChangeSerializer(serializers.ModelSerializer):
