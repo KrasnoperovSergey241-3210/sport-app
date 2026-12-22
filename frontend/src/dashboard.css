@@ -5,7 +5,7 @@
   isolation: isolate;
   display: grid;
   align-items: center;
-  min-height: clamp(310px, 30vw, 390px);
+  min-height: clamp(330px, 34vw, 450px);
   overflow: hidden;
   border: 1px solid #8271bd5c;
   border-radius: clamp(18px, 2.7vw, 29px);
@@ -18,11 +18,13 @@
 .dashboard-photo {
   position: absolute;
   z-index: -2;
-  inset: 0 0 0 auto;
-  width: 65%;
+  inset: 0 0 auto auto;
+  width: auto;
+  max-width: none;
   height: 100%;
-  object-fit: cover;
-  object-position: center 13%;
+  object-fit: contain;
+  object-position: right top;
+  mask-image: linear-gradient(90deg, transparent, #000 32%);
   animation: dashboard-photo-in .85s ease-out both;
 }
 
@@ -33,7 +35,7 @@
   inset: 0;
   background:
     radial-gradient(ellipse at 2% 110%, #6840b390, transparent 53%),
-    linear-gradient(90deg, #2b1d55 10%, #281c51 32%, #231840ec 42%, #1c143340 63%, transparent 76%);
+    linear-gradient(90deg, #2b1d55a0 0%, #281c5180 30%, #23184040 48%, transparent 68%);
 }
 
 .dashboard-hero-content {
@@ -181,7 +183,7 @@
 }
 
 @keyframes dashboard-photo-in {
-  from { opacity: .7; transform: scale(1.035); }
+  from { opacity: .7; transform: scale(1.015); }
   to { opacity: 1; transform: scale(1); }
 }
 
@@ -191,7 +193,7 @@
 
 @container dashboard (max-width: 620px) {
   .dashboard-hero { --photo-height: clamp(180px, 56cqi, 275px); min-height: 0; }
-  .dashboard-photo { width: 100%; height: var(--photo-height); inset: 0 0 auto; object-position: center 18%; }
+  .dashboard-photo { height: var(--photo-height); }
   .dashboard-hero::after {
     background: linear-gradient(180deg, #15102912 0, transparent calc(var(--photo-height) - 70px), #281c51 var(--photo-height));
   }

@@ -447,6 +447,15 @@ export function useSession() {
     await refreshHome().catch(() => {})
   }
 
+  async function saveAvatar(avatar: string) {
+    const account = user.value
+    if (!account || !online.value || !authenticated.value) throw new Error('Нет подключения к аккаунту')
+    const saved = await api.updateAvatar(avatar)
+    if (user.value !== account) return
+    profile.value = { ...profile.value, avatar: saved.avatar }
+    await cacheAccount(account).catch(() => {})
+  }
+
   function persistDraft(account: string, current: Draft) {
     const copy = snapshot(current)
     const write = draftWrites.then(() => saveOffline(`${account}:draft:${copy.client_uuid}`, copy))
@@ -730,7 +739,7 @@ export function useSession() {
   void start()
   return {
     api, user, profile, home, sports, settings, activeSettings, draft, pending, queue, lastResult, lastCompleted, online, authenticated, starting,
-    status, syncError, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveDraft,
+    status, syncError, queueErrors, resumableDrafts, draftsReady, accountReady, enterAccount, refreshHome, refreshSettings, saveProfile, saveAvatar, saveDraft,
     selectDraft, startNewDraft, copyPending, discardPending, deleteOlderDrafts,
     expireDraft: forgetDraft, complete, synchronize, logout,
   }
