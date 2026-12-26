@@ -42,7 +42,9 @@ def send_due_reminders():
                 retry |= outcome == "retry"
             legacy = [device.token for device in devices if not device.subscription]
             if legacy:
-                accepted |= send_push(legacy, texts["push_title"], texts["push_body"]) is not False
+                outcome = send_push(legacy, texts["push_title"], texts["push_body"])
+                accepted |= outcome == "accepted"
+                retry |= outcome == "retry"
             if retry and not accepted:
                 now = timezone.now()
                 stage_time = notify_moment(sch, offsets, sch.stage) or now
@@ -50,7 +52,7 @@ def send_due_reminders():
                 if now + timedelta(minutes=15) < window_end:
                     sch.next_notify_at = now + timedelta(minutes=15)
                     sch.save(update_fields=["next_notify_at"])
-                    log.warning("Web Push provider unavailable, reminder will be retried")
+                    log.warning("Push provider unavailable, reminder will be retried")
                     continue
             if not accepted:
                 log.info("Reminder skipped, no device accepted delivery")

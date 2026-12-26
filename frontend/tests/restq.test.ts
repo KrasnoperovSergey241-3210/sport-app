@@ -33,3 +33,12 @@ test('RESTQ: разнообразные ответы дают стресс 2.73,
   assert.ok(Math.abs(result.totalRecovery - 3.42) < 0.01)
   assert.ok(Math.abs(result.balance - 0.69) < 0.01)
 })
+
+test('RESTQ округляет баланс после вычитания точных средних', () => {
+  const answers: Record<number, number> = {}
+  for (let i = 1; i <= 77; i++) answers[i] = 3
+  answers[2] = 4
+  answers[3] = 6
+  const result = scoreRestq(answers)
+  assert.deepEqual([result.totalStress, result.totalRecovery, result.balance], [3.03, 3.08, 0.06])
+})

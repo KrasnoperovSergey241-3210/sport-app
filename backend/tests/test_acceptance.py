@@ -60,7 +60,7 @@ def test_s18_dispatched_push_uses_only_generic_copy(athlete):
     schedule = ReminderSchedule.objects.get()
     DeviceToken.objects.create(user=schedule.user, token="acceptance-device", platform="web")
     ReminderSchedule.objects.update(next_notify_at=timezone.now() - timedelta(seconds=1))
-    with patch("apps.reminders.tasks.send_push") as send:
+    with patch("apps.reminders.tasks.send_push", return_value="accepted") as send:
         assert send_due_reminders() == 1
     send.assert_called_once_with(["acceptance-device"], "Самооценка", "Пора пройти самооценку состояния")
     schedule = ReminderSchedule.objects.get()
