@@ -8,19 +8,34 @@ log = logging.getLogger(__name__)
 def send_push(tokens, title, body):
     """Текст уведомления не содержит медицинских сведений (ТЗ п. 5.5, раздел 7)."""
     if not tokens:
-        return False
-    if settings.PUSH_BACKEND == "fcm":
-        import firebase_admin
-        from firebase_admin import messaging
+        return "no_devices"
+    if settings.PUSH_BACKEND == "console":
+        log.info("Reminder provider is disabled")
+        return "disabled"
+    if settings.PUSH_BACKEND != "fcm":
+        log.error("Unknown reminder provider")
+        return "retry"
 
-        if not firebase_admin._apps:
-            firebase_admin.initialize_app()  # ключ — переменная GOOGLE_APPLICATION_CREDENTIALS
-        results = messaging.send_each_for_multicast(
-            messaging.MulticastMessage(tokens=list(tokens), notification=messaging.Notification(title=title, body=body))
-        )
-        return results.success_count > 0
-    log.info("Reminder provider is disabled")
-    return False
+    import firebase_admin
+    from firebase_admin import messaging
+    from firebase_admin.exceptions import FirebaseError
+    from google.auth.exceptions import GoogleAuthError
+    from requests import RequestException
+
+    accepted = False
+    try:
+        try:
+            app = firebase_admin.get_app()
+        except ValueError:
+            app = firebase_admin.initialize_app(options={"httpTimeout": 8})
+        notification = messaging.Notification(title=title, body=body)
+        for start in range(0, len(tokens), 500):
+            message = messaging.MulticastMessage(tokens=tokens[start:start + 500], notification=notification)
+            result = messaging.send_each_for_multicast(message, app=app)
+            accepted |= result.success_count > 0
+    except (FirebaseError, GoogleAuthError, RequestException, OSError, ValueError) as error:
+        log.warning("FCM delivery failed (%s)", type(error).__name__)
+    return "accepted" if accepted else "retry"
 
 
 def send_web_push(subscription):

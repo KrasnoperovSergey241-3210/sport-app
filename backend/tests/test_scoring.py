@@ -151,3 +151,11 @@ def test_shared_scoring_fixtures():
         assert result["scales"]["12"] == case["sleep"]
         flat = {**result, **result["blocks"]}
         assert {k: flat[k] for k in case["totals"]} == case["totals"]
+
+
+def test_restq_balance_rounds_only_final_difference():
+    answers = dict.fromkeys(range(1, 78), 3)
+    answers.update({2: 4, 3: 6})
+    result = sc.restq_score(answers)
+    # 111/36 - 121/40 = 0.05833…
+    assert (result["total_stress"], result["total_recovery"], result["balance"]) == (3.03, 3.08, 0.06)
