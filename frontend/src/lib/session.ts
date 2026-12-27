@@ -1,3 +1,4 @@
+import { assessmentId } from './assessmentId'
 import { computed, ref, toRaw } from 'vue'
 import { ApiError, SportApiClient, type AssessmentCompleteRequest, type ProfilePayload, type SportItem, type TokenStorage } from '../api/client'
 import { evaluateAssessment, kerdoReading, nextDueDays, recommendation, type SettingsConfig } from './scoring'
@@ -577,7 +578,7 @@ export function useSession() {
       serverRevision: current?.serverRevision,
       answers: snapshot(answers),
       step,
-      client_uuid: current?.client_uuid ?? crypto.randomUUID(),
+      client_uuid: current?.client_uuid ?? assessmentId(),
       started_at: current?.started_at ?? new Date().toISOString(),
       updatedAt: Date.now(),
       expiresAt: Date.now() + (context?.settings.drafts.ttl_hours ?? 72) * 3600000,

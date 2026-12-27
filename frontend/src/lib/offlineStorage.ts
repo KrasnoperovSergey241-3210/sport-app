@@ -45,6 +45,7 @@ const encode = new TextEncoder()
 const decode = new TextDecoder()
 
 export async function saveOffline(name: string, value: unknown) {
+  if (!crypto.subtle) throw new Error("Защищённое хранилище недоступно")
   key ??= loadKey()
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const data = await crypto.subtle.encrypt(
